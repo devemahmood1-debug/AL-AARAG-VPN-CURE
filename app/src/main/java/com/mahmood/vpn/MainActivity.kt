@@ -40,7 +40,7 @@ class MainActivity : Activity() {
     private lateinit var tunnelState: TextView
     private lateinit var connectAction: LinearLayout
     private lateinit var disconnectAction: LinearLayout
-    private var configText: String? = null
+    private var pendingConfig: Config? = null
     private var backend: GoBackend? = null
     private var activeConfig: Config? = null
     private val pickConfig = 4102
@@ -164,19 +164,18 @@ class MainActivity : Activity() {
     }
 
     private fun startTunnel() {
-        val raw = configText ?: return
+        val parsed = pendingConfig ?: run { Toast.makeText(this, "استورد إعداد WireGuard أولاً", Toast.LENGTH_SHORT).show(); return }
         isStarting = true
         tunnelState.text = "جارٍ تشغيل محرك WireGuard…"
         tunnelState.setTextColor(cyan)
         refreshActions()
         executor.execute {
             try {
-                val parsed = ByteArrayInputStream(raw.toByteArray(StandardCharsets.UTF_8)).use { Config.parse(it) }
-                require(parsed.peers.isNotEmpty()) { "لا يوجد Peer صالح في الملف" }
                 val currentBackend = backend ?: GoBackend(applicationContext).also { backend = it }
                 val state = currentBackend.setState(tunnel, Tunnel.State.UP, parsed)
                 check(state == Tunnel.State.UP) { "لم يؤكد محرك WireGuard حالة UP" }
                 activeConfig = parsed
+                pendingConfig = null
                 runOnUiThread {
                     isStarting = false
                     isUp = true
@@ -215,7 +214,8 @@ class MainActivity : Activity() {
                     isUp = false
                     tunnelState.text = "النفق غير متصل"
                     tunnelState.setTextColor(silver)
-                    configState.text = if (configText == null) "لم يتم استيراد ملف إعداد" else "الإعداد محفوظ مؤقتاً في الذاكرة"
+                    pendingConfig = null
+                    configState.text = "تم قطع الاتصال؛ استورد ملف الإعداد عند الحاجة"
                     configState.setTextColor(0xFF8FA7BD.toInt())
                     refreshActions()
                 }
@@ -297,16 +297,18 @@ class MainActivity : Activity() {
                 }
                 output.toByteArray()
             } ?: throw IllegalArgumentException("تعذر قراءة الملف")
-            val candidate = String(bytes, StandardCharsets.UTF_8)
-            bytes.fill(0)
-            val parsed = ByteArrayInputStream(candidate.toByteArray(StandardCharsets.UTF_8)).use { Config.parse(it) }
+            val parsed = try {
+                ByteArrayInputStream(bytes).use { Config.parse(it) }
+            } finally {
+                bytes.fill(0)
+            }
             require(parsed.peers.isNotEmpty()) { "يجب أن يحتوي الملف على Peer واحد على الأقل" }
-            configText = candidate
+            pendingConfig = parsed
             configState.text = "تم تحليل إعداد WireGuard محلياً ✓"
             configState.setTextColor(cyan)
             Toast.makeText(this, "تم استيراد الإعداد. اضغط بدء الاتصال.", Toast.LENGTH_LONG).show()
         } catch (error: Exception) {
-            configText = null
+            pendingConfig = null
             configState.text = "ملف غير صالح: ${error.message ?: "صيغة غير مدعومة"}"
             configState.setTextColor(0xFFFF9A9A.toInt())
             Toast.makeText(this, "لم يتم قبول ملف الإعداد", Toast.LENGTH_SHORT).show()
