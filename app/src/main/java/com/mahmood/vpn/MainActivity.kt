@@ -1,6 +1,7 @@
 package com.mahmood.vpn
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -25,9 +26,43 @@ import android.graphics.Typeface
 import com.wireguard.android.backend.GoBackend
 import com.wireguard.android.backend.Tunnel
 import com.wireguard.config.Config
-import java.io.ByteArrayInputStream
-import java.nio.charset.StandardCharsets
+import java.io.FilterInputStream
+import java.io.IOException
 import java.util.concurrent.Executors
+
+private const val MAX_CONFIG_BYTES = 256 * 1024
+
+/**
+ * Process-wide owner of GoBackend.
+ *
+ * The backend service can outlive MainActivity. Keeping the backend and Tunnel
+ * stable avoids tying the Android VpnService callback to an Activity instance.
+ */
+private object VpnRuntime {
+    @Volatile private var backendInstance: GoBackend? = null
+    @Volatile var activeConfig: Config? = null
+    @Volatile var isUp: Boolean = false
+    @Volatile var stateListener: ((Tunnel.State) -> Unit)? = null
+
+    val tunnel: Tunnel = object : Tunnel {
+        override fun getName(): String = "mahmood-vpn"
+
+        override fun onStateChange(newState: Tunnel.State) {
+            isUp = newState == Tunnel.State.UP
+            if (!isUp) activeConfig = null
+            stateListener?.invoke(newState)
+        }
+    }
+
+    fun backend(context: Context): GoBackend {
+        backendInstance?.let { return it }
+        return synchronized(this) {
+            backendInstance ?: GoBackend(context.applicationContext).also {
+                backendInstance = it
+            }
+        }
+    }
+}
 
 class MainActivity : Activity() {
     private val bg = Color.rgb(7, 17, 31)
@@ -36,43 +71,53 @@ class MainActivity : Activity() {
     private val silver = Color.rgb(208, 220, 232)
     private val executor = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
+
     private lateinit var configState: TextView
     private lateinit var tunnelState: TextView
     private lateinit var connectAction: LinearLayout
     private lateinit var disconnectAction: LinearLayout
     private var pendingConfig: Config? = null
-    private var backend: GoBackend? = null
-    private var activeConfig: Config? = null
-    private val pickConfig = 4102
-    private val vpnConsent = 4103
     private var isStarting = false
     private var isUp = false
 
-    private val tunnel = object : Tunnel {
-        override fun getName(): String = "mahmood-vpn"
-        override fun onStateChange(newState: Tunnel.State) {
-            runOnUiThread {
-                isUp = newState == Tunnel.State.UP
-                if (isUp) {
-                    tunnelState.text = "النفق يعمل • نتحقق من مصافحة الخادم"
-                    tunnelState.setTextColor(cyan)
-                    scheduleHandshakeCheck()
-                } else {
-                    tunnelState.text = "النفق غير متصل"
-                    tunnelState.setTextColor(silver)
-                    handler.removeCallbacks(handshakePoll)
-                }
-                refreshActions()
-            }
-        }
-    }
+    private val pickConfig = 4102
+    private val vpnConsent = 4103
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = bg
         window.navigationBarColor = bg
         buildScreen()
-        backend = GoBackend(applicationContext)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        VpnRuntime.stateListener = { state ->
+            runOnUiThread { applyTunnelState(state) }
+        }
+        applyTunnelState(if (VpnRuntime.isUp) Tunnel.State.UP else Tunnel.State.DOWN)
+        if (VpnRuntime.isUp) scheduleHandshakeCheck()
+    }
+
+    override fun onPause() {
+        VpnRuntime.stateListener = null
+        handler.removeCallbacks(handshakePoll)
+        super.onPause()
+    }
+
+    private fun applyTunnelState(state: Tunnel.State) {
+        isUp = state == Tunnel.State.UP
+        if (isUp) {
+            tunnelState.text = "النفق يعمل • حالة التوثيق غير متاحة"
+            tunnelState.setTextColor(cyan)
+            scheduleHandshakeCheck()
+        } else {
+            isStarting = false
+            tunnelState.text = "النفق غير متصل"
+            tunnelState.setTextColor(silver)
+            handler.removeCallbacks(handshakePoll)
+        }
+        refreshActions()
     }
 
     private fun buildScreen() {
@@ -82,12 +127,15 @@ class MainActivity : Activity() {
             setPadding(dp(22), dp(24), dp(22), dp(28))
         }
         scroll.addView(page)
+
         page.addView(label("AL-AARAG SYSTEMS", 11, cyan, true).apply { letterSpacing = .24f })
         page.addView(label("MAHMOOD VPN", 29, silver, true).apply {
-            setPadding(0, dp(7), 0, 0); letterSpacing = .035f
+            setPadding(0, dp(7), 0, 0)
+            letterSpacing = .035f
         })
         page.addView(label("PRIVATE NETWORK • ANDROID", 10, 0xFF7891A9.toInt(), true).apply {
-            setPadding(0, dp(5), 0, dp(18)); letterSpacing = .16f
+            setPadding(0, dp(5), 0, dp(18))
+            letterSpacing = .16f
         })
 
         val hero = LinearLayout(this).apply {
@@ -99,14 +147,20 @@ class MainActivity : Activity() {
         hero.addView(PulseOrb(this).apply {
             layoutParams = LinearLayout.LayoutParams(dp(190), dp(174))
         })
-        tunnelState = label("النفق غير متصل", 19, silver, true).apply { gravity = Gravity.CENTER }
+        tunnelState = label("النفق غير متصل", 19, silver, true).apply {
+            gravity = Gravity.CENTER
+        }
         hero.addView(tunnelState)
         hero.addView(label("اتصال WireGuard عبر المحرك الرسمي", 12, 0xFF8FA7BD.toInt(), false).apply {
-            gravity = Gravity.CENTER; setPadding(0, dp(7), 0, 0)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(7), 0, 0)
         })
         page.addView(hero, matchWrap())
 
-        page.addView(label("لوحة التحكم", 16, silver, true).apply { setPadding(0, dp(23), 0, dp(10)) })
+        page.addView(label("لوحة التحكم", 16, silver, true).apply {
+            setPadding(0, dp(23), 0, dp(10))
+        })
+
         connectAction = actionButton("بدء الاتصال", "يتطلب ملف إعداد WireGuard", cyan)
         page.addView(connectAction, matchWrap())
         connectAction.setOnClickListener { requestConnect() }
@@ -115,12 +169,12 @@ class MainActivity : Activity() {
         page.addView(disconnectAction, matchWrap().apply { topMargin = dp(10) })
         disconnectAction.setOnClickListener { disconnectTunnel() }
 
-        val import = actionButton("استيراد إعداد WireGuard", "ملف .conf من جهازك", 0xFFB9C8D8.toInt())
+        val import = actionButton("استيراد إعداد WireGuard", "ملف إعداد من جهازك", 0xFFB9C8D8.toInt())
         page.addView(import, matchWrap().apply { topMargin = dp(11) })
         import.setOnClickListener {
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
-                type = "text/*"
+                type = "*/*"
             }
             startActivityForResult(intent, pickConfig)
         }
@@ -135,26 +189,41 @@ class MainActivity : Activity() {
             setPadding(0, dp(9), 0, 0)
         }
         statusCard.addView(configState)
+        statusCard.addView(label("حدود التحقق", 13, silver, true).apply {
+            setPadding(0, dp(14), 0, 0)
+        })
+        statusCard.addView(label(
+            "رصد مصافحة WireGuard لا يساوي مصادقة هوية الخادم عبر cipher-core.",
+            11, 0xFF8FA7BD.toInt(), false
+        ).apply { setPadding(0, dp(7), 0, 0) })
         page.addView(statusCard, matchWrap().apply { topMargin = dp(15) })
 
         val note = label(
-            "يتم تحليل الإعداد محلياً. لا نرفع ملفك إلى خادم. حالة تشغيل النفق منفصلة عن إثبات المصافحة الموثّق؛ ولا تتضمن هذه النسخة Kill Switch أو ضمان منع التسرب.",
+            "يتم تحليل الإعداد محلياً ولا يُرفع إلى خادم. هذه النسخة لا تدّعي Kill Switch أو حماية مثبتة من تسرب DNS أو IPv4 أو IPv6.",
             11, 0xFF7891A9.toInt(), false
-        ).apply { setPadding(dp(3), dp(20), dp(3), 0); gravity = Gravity.CENTER }
+        ).apply {
+            setPadding(dp(3), dp(20), dp(3), 0)
+            gravity = Gravity.CENTER
+        }
         page.addView(note, matchWrap())
-        page.addView(label("MAHMOOD VPN  •  BUILD 0.2.0", 9, 0xFF536B82.toInt(), true).apply {
-            gravity = Gravity.CENTER; setPadding(0, dp(25), 0, 0); letterSpacing = .12f
+        page.addView(label("MAHMOOD VPN  •  BUILD 0.3.0", 9, 0xFF536B82.toInt(), true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(25), 0, 0)
+            letterSpacing = .12f
         }, matchWrap())
+
         refreshActions()
         setContentView(scroll)
     }
 
     private fun requestConnect() {
         if (isStarting || isUp) return
-        if (pendingConfig == null) {
+        val parsed = pendingConfig
+        if (parsed == null) {
             Toast.makeText(this, "استورد ملف WireGuard أولاً", Toast.LENGTH_SHORT).show()
             return
         }
+
         val permissionIntent = VpnService.prepare(this)
         if (permissionIntent != null) {
             startActivityForResult(permissionIntent, vpnConsent)
@@ -164,38 +233,47 @@ class MainActivity : Activity() {
     }
 
     private fun startTunnel() {
-        val parsed = pendingConfig ?: run { Toast.makeText(this, "استورد إعداد WireGuard أولاً", Toast.LENGTH_SHORT).show(); return }
+        val parsed = pendingConfig
+        if (parsed == null) {
+            Toast.makeText(this, "استورد إعداد WireGuard أولاً", Toast.LENGTH_SHORT).show()
+            return
+        }
+
         isStarting = true
         tunnelState.text = "جارٍ تشغيل محرك WireGuard…"
         tunnelState.setTextColor(cyan)
         refreshActions()
+
         executor.execute {
             try {
-                val currentBackend = backend ?: GoBackend(applicationContext).also { backend = it }
-                val state = currentBackend.setState(tunnel, Tunnel.State.UP, parsed)
-                check(state == Tunnel.State.UP) { "لم يؤكد محرك WireGuard حالة UP" }
-                activeConfig = parsed
-                pendingConfig = null
+                VpnRuntime.activeConfig = parsed
+                val state = VpnRuntime.backend(applicationContext)
+                    .setState(VpnRuntime.tunnel, Tunnel.State.UP, parsed)
+                check(state == Tunnel.State.UP) { "WireGuard did not enter UP state" }
+
                 runOnUiThread {
                     isStarting = false
                     isUp = true
-                    tunnelState.text = "النفق يعمل • ننتظر مصافحة النظير"
+                    pendingConfig = null
+                    tunnelState.text = "النفق يعمل • ننتظر بيانات النظير"
                     tunnelState.setTextColor(cyan)
                     configState.text = "تم تشغيل محرك WireGuard"
                     configState.setTextColor(cyan)
                     refreshActions()
                     scheduleHandshakeCheck()
                 }
-            } catch (error: Exception) {
+            } catch (_: Exception) {
+                VpnRuntime.activeConfig = null
+                VpnRuntime.isUp = false
                 runOnUiThread {
                     isStarting = false
                     isUp = false
                     tunnelState.text = "تعذر تشغيل النفق"
                     tunnelState.setTextColor(0xFFFF9A9A.toInt())
-                    configState.text = error.message ?: "فشل تشغيل WireGuard"
+                    configState.text = "فشل تشغيل WireGuard. تحقق من ملف الإعداد وصلاحية VPN."
                     configState.setTextColor(0xFFFF9A9A.toInt())
                     refreshActions()
-                    Toast.makeText(this, "فشل الاتصال: ${error.message ?: "خطأ غير معروف"}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "فشل تشغيل نفق WireGuard", Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -203,13 +281,17 @@ class MainActivity : Activity() {
 
     private fun disconnectTunnel() {
         if (!isUp && !isStarting) return
+
         isStarting = false
         tunnelState.text = "جارٍ قطع الاتصال…"
         refreshActions()
+
         executor.execute {
             try {
-                backend?.setState(tunnel, Tunnel.State.DOWN, null)
-                activeConfig = null
+                val state = VpnRuntime.backend(applicationContext)
+                    .setState(VpnRuntime.tunnel, Tunnel.State.DOWN, null)
+                check(state == Tunnel.State.DOWN) { "WireGuard did not enter DOWN state" }
+                VpnRuntime.activeConfig = null
                 runOnUiThread {
                     isUp = false
                     tunnelState.text = "النفق غير متصل"
@@ -219,42 +301,61 @@ class MainActivity : Activity() {
                     configState.setTextColor(0xFF8FA7BD.toInt())
                     refreshActions()
                 }
-            } catch (error: Exception) {
+            } catch (_: Exception) {
                 runOnUiThread {
                     tunnelState.text = "تعذر تأكيد قطع الاتصال"
                     tunnelState.setTextColor(0xFFFF9A9A.toInt())
-                    Toast.makeText(this, error.message ?: "خطأ أثناء القطع", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "تعذر قطع نفق WireGuard. افتح التطبيق وتحقق من الحالة.", Toast.LENGTH_LONG).show()
                     refreshActions()
                 }
             }
         }
     }
 
-    private val handshakePoll = object : Runnable {
+    private val handshakePoll: Runnable = object : Runnable {
         override fun run() {
-            if (!isUp) return
+            if (!VpnRuntime.isUp) return
+
             executor.execute {
                 try {
-                    val cfg = activeConfig
-                    val stats = if (cfg != null) backend?.getStatistics(tunnel) else null
-                    val hasHandshake = cfg?.peers?.any { peer ->
-                        (stats?.peer(peer.publicKey)?.latestHandshakeEpochMillis() ?: 0L) > 0L
-                    } ?: false
+                    val cfg = VpnRuntime.activeConfig
+                    val stats = if (cfg != null) {
+                        VpnRuntime.backend(applicationContext).getStatistics(VpnRuntime.tunnel)
+                    } else {
+                        null
+                    }
+
+                    val latestHandshake = cfg?.peers
+                        ?.mapNotNull { peer ->
+                            stats?.peer(peer.publicKey)
+                                ?.latestHandshakeEpochMillis()
+                                ?.takeIf { timestamp -> timestamp > 0L }
+                        }
+                        ?.maxOrNull() ?: 0L
+
+                    val ageMillis = if (latestHandshake > 0L) {
+                        System.currentTimeMillis() - latestHandshake
+                    } else {
+                        Long.MAX_VALUE
+                    }
+                    val recentHandshake = ageMillis in 0..180_000L
+
                     runOnUiThread {
-                        if (isUp) {
-                            tunnelState.text = if (hasHandshake)
-                                "النفق يعمل • رُصدت مصافحة WireGuard"
-                            else
-                                "النفق يعمل • بانتظار مصافحة النظير"
+                        if (VpnRuntime.isUp) {
+                            tunnelState.text = if (recentHandshake) {
+                                "النفق يعمل • رُصدت مصافحة حديثة"
+                            } else {
+                                "النفق يعمل • لا توجد مصافحة حديثة"
+                            }
                             tunnelState.setTextColor(cyan)
-                            handler.postDelayed(this, 3000)
+                            handler.postDelayed(handshakePoll, 3000)
                         }
                     }
                 } catch (_: Exception) {
                     runOnUiThread {
-                        if (isUp) {
+                        if (VpnRuntime.isUp) {
                             tunnelState.text = "النفق يعمل • تعذّر قراءة حالة النظير"
-                            handler.postDelayed(this, 5000)
+                            handler.postDelayed(handshakePoll, 5000)
                         }
                     }
                 }
@@ -264,52 +365,70 @@ class MainActivity : Activity() {
 
     private fun scheduleHandshakeCheck() {
         handler.removeCallbacks(handshakePoll)
-        handler.postDelayed(handshakePoll, 1200)
+        if (VpnRuntime.isUp) handler.postDelayed(handshakePoll, 1200)
     }
 
-    private fun refreshActions() {
-        if (!::connectAction.isInitialized || !::disconnectAction.isInitialized) return
-        connectAction.alpha = if (isUp || isStarting) .45f else 1f
-        disconnectAction.alpha = if (isUp || isStarting) 1f else .45f
+    private fun parseConfig(uri: Uri): Config {
+        val source = contentResolver.openInputStream(uri)
+            ?: throw IOException("Cannot read selected configuration")
+
+        source.use { raw ->
+            var totalBytes = 0
+            val bounded = object : FilterInputStream(raw) {
+                override fun read(): Int {
+                    val value = super.read()
+                    if (value >= 0) {
+                        totalBytes += 1
+                        if (totalBytes > MAX_CONFIG_BYTES) {
+                            throw IOException("Configuration exceeds 256 KiB")
+                        }
+                    }
+                    return value
+                }
+
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    val allowed = minOf(length, MAX_CONFIG_BYTES - totalBytes + 1)
+                    val count = super.read(buffer, offset, allowed)
+                    if (count > 0) {
+                        totalBytes += count
+                        if (totalBytes > MAX_CONFIG_BYTES) {
+                            throw IOException("Configuration exceeds 256 KiB")
+                        }
+                    }
+                    return count
+                }
+            }
+
+            return Config.parse(bounded)
+        }
     }
 
     @Deprecated("Deprecated in Android API, retained for compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+
         if (requestCode == vpnConsent) {
-            if (resultCode == RESULT_OK) startTunnel()
-            else Toast.makeText(this, "يجب السماح بطلب VPN لبدء النفق", Toast.LENGTH_LONG).show()
+            if (resultCode == RESULT_OK) {
+                startTunnel()
+            } else {
+                Toast.makeText(this, "يجب السماح بطلب VPN لبدء النفق", Toast.LENGTH_LONG).show()
+            }
             return
         }
+
         if (requestCode != pickConfig || resultCode != RESULT_OK) return
-        val uri: Uri = data?.data ?: return
+        val uri = data?.data ?: return
+
         try {
-            val bytes = contentResolver.openInputStream(uri)?.use { input ->
-                val output = java.io.ByteArrayOutputStream()
-                val buffer = ByteArray(8192)
-                var total = 0
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    total += count
-                    if (total > 256 * 1024) throw IllegalArgumentException("حجم الملف أكبر من 256KB")
-                    output.write(buffer, 0, count)
-                }
-                output.toByteArray()
-            } ?: throw IllegalArgumentException("تعذر قراءة الملف")
-            val parsed = try {
-                ByteArrayInputStream(bytes).use { Config.parse(it) }
-            } finally {
-                bytes.fill(0)
-            }
-            require(parsed.peers.isNotEmpty()) { "يجب أن يحتوي الملف على Peer واحد على الأقل" }
+            val parsed = parseConfig(uri)
+            require(parsed.peers.isNotEmpty()) { "Missing WireGuard peer" }
             pendingConfig = parsed
             configState.text = "تم تحليل إعداد WireGuard محلياً ✓"
             configState.setTextColor(cyan)
             Toast.makeText(this, "تم استيراد الإعداد. اضغط بدء الاتصال.", Toast.LENGTH_LONG).show()
-        } catch (error: Exception) {
+        } catch (_: Exception) {
             pendingConfig = null
-            configState.text = "ملف غير صالح: ${error.message ?: "صيغة غير مدعومة"}"
+            configState.text = "ملف غير صالح أو يتجاوز الحد المسموح"
             configState.setTextColor(0xFFFF9A9A.toInt())
             Toast.makeText(this, "لم يتم قبول ملف الإعداد", Toast.LENGTH_SHORT).show()
         }
@@ -317,11 +436,19 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         handler.removeCallbacks(handshakePoll)
-        if (isFinishing) {
-            try { executor.execute { backend?.setState(tunnel, Tunnel.State.DOWN, null) } } catch (_: Exception) {}
-            executor.shutdown()
-        }
+        if (VpnRuntime.stateListener != null) VpnRuntime.stateListener = null
+        // The VPN belongs to GoBackend's VpnService, not to this Activity.
+        // Do not tear down an active tunnel just because this screen is destroyed.
+        executor.shutdown()
         super.onDestroy()
+    }
+
+    private fun refreshActions() {
+        if (!::connectAction.isInitialized || !::disconnectAction.isInitialized) return
+        connectAction.alpha = if (isUp || isStarting) .45f else 1f
+        disconnectAction.alpha = if (isUp || isStarting) 1f else .45f
+        connectAction.isEnabled = !isUp && !isStarting
+        disconnectAction.isEnabled = isUp || isStarting
     }
 
     private fun actionButton(title: String, subtitle: String, accent: Int): LinearLayout {
@@ -330,17 +457,21 @@ class MainActivity : Activity() {
             background = rounded(0xFF10243A.toInt(), 17, 0xFF254766.toInt(), 1)
             setPadding(dp(17), dp(15), dp(17), dp(15))
             addView(label(title, 15, accent, true))
-            addView(label(subtitle, 11, 0xFF829AB0.toInt(), false).apply { setPadding(0, dp(5), 0, 0) })
+            addView(label(subtitle, 11, 0xFF829AB0.toInt(), false).apply {
+                setPadding(0, dp(5), 0, 0)
+            })
             isClickable = true
             isFocusable = true
             val out = android.util.TypedValue()
             theme.resolveAttribute(android.R.attr.selectableItemBackground, out, true)
             if (out.resourceId != 0) foreground = getDrawable(out.resourceId)
-            setOnTouchListener { v, event ->
+            setOnTouchListener { view, event ->
                 when (event.action) {
-                    android.view.MotionEvent.ACTION_DOWN -> v.animate().scaleX(.985f).scaleY(.985f).setDuration(90).start()
-                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL ->
-                        v.animate().scaleX(1f).scaleY(1f).setDuration(130).start()
+                    android.view.MotionEvent.ACTION_DOWN ->
+                        view.animate().scaleX(.985f).scaleY(.985f).setDuration(90).start()
+                    android.view.MotionEvent.ACTION_UP,
+                    android.view.MotionEvent.ACTION_CANCEL ->
+                        view.animate().scaleX(1f).scaleY(1f).setDuration(130).start()
                 }
                 false
             }
@@ -351,51 +482,85 @@ class MainActivity : Activity() {
         this.text = text
         textSize = size.toFloat()
         setTextColor(color)
-        typeface = if (bold) Typeface.create("sans-serif", Typeface.BOLD) else Typeface.create("sans-serif", Typeface.NORMAL)
+        typeface = if (bold) {
+            Typeface.create("sans-serif", Typeface.BOLD)
+        } else {
+            Typeface.create("sans-serif", Typeface.NORMAL)
+        }
     }
 
     private fun rounded(color: Int, radius: Int, stroke: Int, width: Int) = GradientDrawable().apply {
-        setColor(color); cornerRadius = dp(radius).toFloat(); setStroke(dp(width), stroke)
+        setColor(color)
+        cornerRadius = dp(radius).toFloat()
+        setStroke(dp(width), stroke)
     }
 
     private fun matchWrap() = LinearLayout.LayoutParams(
-        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
     )
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
-    private class PulseOrb(context: android.content.Context) : View(context) {
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    private class PulseOrb(context: Context) : View(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private var phase = 0f
         private val animator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 2600; repeatCount = ValueAnimator.INFINITE; interpolator = AccelerateDecelerateInterpolator()
-            addUpdateListener { phase = it.animatedValue as Float; invalidate() }
+            duration = 2600
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = AccelerateDecelerateInterpolator()
+            addUpdateListener {
+                phase = it.animatedValue as Float
+                invalidate()
+            }
         }
-        init { animator.start() }
+
+        init {
+            animator.start()
+        }
+
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            val cx = width / 2f
-            val cy = height / 2f
+            val centerX = width / 2f
+            val centerY = height / 2f
             val base = minOf(width, height) * .34f
-            for (i in 0..2) {
-                val p = (phase + i / 3f) % 1f
+
+            for (index in 0..2) {
+                val progress = (phase + index / 3f) % 1f
                 paint.style = Paint.Style.STROKE
                 paint.strokeWidth = 1.2f
-                paint.color = Color.argb(((1f - p) * 65).toInt(), 66, 190, 255)
-                canvas.drawCircle(cx, cy, base + p * 25f, paint)
+                paint.color = Color.argb(((1f - progress) * 65).toInt(), 66, 190, 255)
+                canvas.drawCircle(centerX, centerY, base + progress * 25f, paint)
             }
+
             paint.style = Paint.Style.FILL
-            paint.shader = RadialGradient(cx - base*.25f, cy - base*.3f, base*1.45f,
-                intArrayOf(0xFF4CCBFF.toInt(), 0xFF17608D.toInt(), 0xFF0A2037.toInt()), null, Shader.TileMode.CLAMP)
-            canvas.drawCircle(cx, cy, base, paint)
+            paint.shader = RadialGradient(
+                centerX - base * .25f,
+                centerY - base * .3f,
+                base * 1.45f,
+                intArrayOf(0xFF4CCBFF.toInt(), 0xFF17608D.toInt(), 0xFF0A2037.toInt()),
+                null,
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(centerX, centerY, base, paint)
             paint.shader = null
+
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 2.2f
             paint.color = 0xFFB9D8EE.toInt()
-            canvas.drawArc(cx-base*.48f, cy-base*.48f, cx+base*.48f, cy+base*.48f, -35f, 245f, false, paint)
+            canvas.drawArc(
+                centerX - base * .48f, centerY - base * .48f,
+                centerX + base * .48f, centerY + base * .48f,
+                -35f, 245f, false, paint
+            )
             paint.style = Paint.Style.FILL
             paint.color = Color.WHITE
-            canvas.drawCircle(cx, cy, 3.5f, paint)
+            canvas.drawCircle(centerX, centerY, 3.5f, paint)
         }
-        override fun onDetachedFromWindow() { animator.cancel(); super.onDetachedFromWindow() }
+
+        override fun onDetachedFromWindow() {
+            animator.cancel()
+            super.onDetachedFromWindow()
+        }
     }
 }
