@@ -1,8 +1,10 @@
 package com.mahmood.vpn
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Shader
@@ -11,6 +13,7 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.net.VpnService
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -31,25 +34,40 @@ import java.io.IOException
 import java.util.concurrent.Executors
 
 private const val MAX_CONFIG_BYTES = 256 * 1024
+private const val NOTIFICATION_PERMISSION_REQUEST = 4104
 
 /**
  * Process-wide owner of GoBackend.
- *
- * The backend service can outlive MainActivity. Keeping the backend and Tunnel
- * stable avoids tying the Android VpnService callback to an Activity instance.
+ * The backend service can outlive MainActivity, so it must not retain an Activity.
  */
 private object VpnRuntime {
     @Volatile private var backendInstance: GoBackend? = null
+    @Volatile private var appContext: Context? = null
     @Volatile var activeConfig: Config? = null
     @Volatile var isUp: Boolean = false
     @Volatile var stateListener: ((Tunnel.State) -> Unit)? = null
+
+    fun attach(context: Context) {
+        appContext = context.applicationContext
+    }
 
     val tunnel: Tunnel = object : Tunnel {
         override fun getName(): String = "mahmood-vpn"
 
         override fun onStateChange(newState: Tunnel.State) {
             isUp = newState == Tunnel.State.UP
-            if (!isUp) activeConfig = null
+            if (isUp) {
+                appContext?.let { context ->
+                    try {
+                        context.startForegroundService(Intent(context, VpnNotificationService::class.java))
+                    } catch (_: Exception) {
+                        // The WireGuard state remains authoritative; notification failure is not a tunnel failure.
+                    }
+                }
+            } else {
+                activeConfig = null
+                appContext?.stopService(Intent(appContext, VpnNotificationService::class.java))
+            }
             stateListener?.invoke(newState)
         }
     }
@@ -82,9 +100,13 @@ class MainActivity : Activity() {
 
     private val pickConfig = 4102
     private val vpnConsent = 4103
+    private val tunnelStateListener: (Tunnel.State) -> Unit = { state ->
+        runOnUiThread { applyTunnelState(state) }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        VpnRuntime.attach(applicationContext)
         window.statusBarColor = bg
         window.navigationBarColor = bg
         buildScreen()
@@ -92,15 +114,15 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        VpnRuntime.stateListener = { state ->
-            runOnUiThread { applyTunnelState(state) }
-        }
+        VpnRuntime.stateListener = tunnelStateListener
         applyTunnelState(if (VpnRuntime.isUp) Tunnel.State.UP else Tunnel.State.DOWN)
         if (VpnRuntime.isUp) scheduleHandshakeCheck()
     }
 
     override fun onPause() {
-        VpnRuntime.stateListener = null
+        if (VpnRuntime.stateListener === tunnelStateListener) {
+            VpnRuntime.stateListener = null
+        }
         handler.removeCallbacks(handshakePoll)
         super.onPause()
     }
@@ -218,12 +240,36 @@ class MainActivity : Activity() {
 
     private fun requestConnect() {
         if (isStarting || isUp) return
-        val parsed = pendingConfig
-        if (parsed == null) {
+        if (pendingConfig == null) {
             Toast.makeText(this, "استورد ملف WireGuard أولاً", Toast.LENGTH_SHORT).show()
             return
         }
 
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                NOTIFICATION_PERMISSION_REQUEST
+            )
+            return
+        }
+        continueConnect()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == NOTIFICATION_PERMISSION_REQUEST) {
+            // A denied notification permission does not silently block the VPN itself.
+            continueConnect()
+        }
+    }
+
+    private fun continueConnect() {
         val permissionIntent = VpnService.prepare(this)
         if (permissionIntent != null) {
             startActivityForResult(permissionIntent, vpnConsent)
@@ -324,7 +370,6 @@ class MainActivity : Activity() {
                     } else {
                         null
                     }
-
                     val latestHandshake = cfg?.peers
                         ?.mapNotNull { peer ->
                             stats?.peer(peer.publicKey)
@@ -332,7 +377,6 @@ class MainActivity : Activity() {
                                 ?.takeIf { timestamp -> timestamp > 0L }
                         }
                         ?.maxOrNull() ?: 0L
-
                     val ageMillis = if (latestHandshake > 0L) {
                         System.currentTimeMillis() - latestHandshake
                     } else {
@@ -371,7 +415,6 @@ class MainActivity : Activity() {
     private fun parseConfig(uri: Uri): Config {
         val source = contentResolver.openInputStream(uri)
             ?: throw IOException("Cannot read selected configuration")
-
         source.use { raw ->
             var totalBytes = 0
             val bounded = object : FilterInputStream(raw) {
@@ -398,7 +441,6 @@ class MainActivity : Activity() {
                     return count
                 }
             }
-
             return Config.parse(bounded)
         }
     }
@@ -436,9 +478,10 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         handler.removeCallbacks(handshakePoll)
-        if (VpnRuntime.stateListener != null) VpnRuntime.stateListener = null
+        if (VpnRuntime.stateListener === tunnelStateListener) {
+            VpnRuntime.stateListener = null
+        }
         // The VPN belongs to GoBackend's VpnService, not to this Activity.
-        // Do not tear down an active tunnel just because this screen is destroyed.
         executor.shutdown()
         super.onDestroy()
     }
