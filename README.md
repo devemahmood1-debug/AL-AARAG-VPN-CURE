@@ -1,19 +1,32 @@
 # MAHMOOD VPN
 
-Android VPN client project by AL-AARAG SYSTEMS.
+Native Android WireGuard client by AL-AARAG SYSTEMS.
 
-## Current build scope
+## Build 0.3.0
 
-- Native Android application (Kotlin), minimum Android 8.0 (API 26).
-- Arabic-first RTL interface with animated blue/silver visual design.
-- Local WireGuard configuration structure check (conf files, maximum 256 KiB).
-- No configuration upload and no private-key logging.
-- GitHub Actions builds a debug APK on pushes, pull requests, or manual dispatch.
+- Native Kotlin Android application; minimum Android 8.0 (API 26).
+- Arabic RTL interface with animated blue/silver controls.
+- Official WireGuard Android tunnel library and its GoBackend / wireguard-go data plane.
+- Android VPN consent flow and the official backend's Android VpnService.
+- Local WireGuard .conf parsing with a strict 256 KiB input limit.
+- Persistent foreground session notification while the WireGuard tunnel is active.
+- Peer handshake timestamp monitoring; freshness is displayed separately from authentication.
+- GitHub Actions debug APK build and artifact upload.
 
-## Important security and functionality status
+## What the current implementation proves
 
-This initial APK is a **UI and configuration-validation foundation**. It does **not yet establish a VPN tunnel**. The connect control explicitly reports that the tunnel engine is not integrated. Do not rely on this build for privacy, anonymity, DNS protection, or traffic routing.
+The app invokes the real WireGuard backend to create and stop an Android VPN tunnel. It is no longer a UI-only mock-up. A successful CI build proves compilation and APK packaging, not successful interoperability with a particular VPN server or correct routing on a physical device.
 
-Next engineering milestone: integrate the official WireGuard Android tunnel backend, handle Android VPN consent and lifecycle correctly, then verify handshake, routing, DNS, IPv4/IPv6 leak behavior, reconnect, and kill-switch behavior on a physical Android device.
+## Trust and security boundaries
 
-No server endpoints, private keys, or credentials belong in this public repository.
+- A WireGuard UP state means the local tunnel was established. It does not by itself authenticate the server identity.
+- A recent WireGuard peer handshake is transport/protocol evidence, not the signed native attestation required to authorize an authenticated session.
+- CYBER / cipher-core is not linked into this APK yet. Its current package is a platform-neutral TypeScript core; its documented WireGuard adapter is configuration-validation-only, and its native Android Keystore attestation bridge is not shipped. Do not bypass its trust gate or label an unverified tunnel as authenticated.
+- No Kill Switch, Always-On lockdown guarantee, DNS leak resistance, IPv4/IPv6 leak protection, network-handoff reliability, or physical-device interoperability has been proven.
+- The app does not store or upload imported configuration files. Keep server configs, private keys, credentials, and signing keys out of this repository.
+
+## Build and verification
+
+GitHub Actions builds app-debug.apk from the repository's Android project. The artifact is a debug build, not a release-signed APK. A production release requires a separately managed signing key, reproducible release build, security review, and physical-device validation.
+
+Do not use this development build for sensitive traffic until the outstanding trust, routing, DNS, IPv4/IPv6, and lifecycle tests pass.
