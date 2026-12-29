@@ -66,7 +66,7 @@ private object VpnRuntime {
                 }
             } else {
                 activeConfig = null
-                appContext?.stopService(Intent(appContext, VpnNotificationService::class.java))
+                appContext?.let { context -> context.stopService(Intent(context, VpnNotificationService::class.java)) }
             }
             stateListener?.invoke(newState)
         }
