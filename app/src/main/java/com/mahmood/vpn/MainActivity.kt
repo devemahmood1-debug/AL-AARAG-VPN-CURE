@@ -151,7 +151,7 @@ class MainActivity : Activity() {
 
     private fun requestConnect() {
         if (isStarting || isUp) return
-        if (configText == null) {
+        if (pendingConfig == null) {
             Toast.makeText(this, "استورد ملف WireGuard أولاً", Toast.LENGTH_SHORT).show()
             return
         }
