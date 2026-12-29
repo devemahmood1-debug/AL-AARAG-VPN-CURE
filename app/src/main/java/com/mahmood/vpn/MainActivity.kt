@@ -9,7 +9,10 @@ import android.graphics.RadialGradient
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.net.VpnService
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
@@ -19,20 +22,57 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import android.graphics.Typeface
+import com.wireguard.android.backend.GoBackend
+import com.wireguard.android.backend.Tunnel
+import com.wireguard.config.Config
+import java.io.ByteArrayInputStream
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     private val bg = Color.rgb(7, 17, 31)
     private val panel = Color.rgb(13, 29, 49)
     private val cyan = Color.rgb(62, 196, 255)
     private val silver = Color.rgb(208, 220, 232)
+    private val executor = Executors.newSingleThreadExecutor()
+    private val handler = Handler(Looper.getMainLooper())
     private lateinit var configState: TextView
+    private lateinit var tunnelState: TextView
+    private lateinit var connectAction: LinearLayout
+    private lateinit var disconnectAction: LinearLayout
+    private var configText: String? = null
+    private var backend: GoBackend? = null
+    private var activeConfig: Config? = null
     private val pickConfig = 4102
+    private val vpnConsent = 4103
+    private var isStarting = false
+    private var isUp = false
+
+    private val tunnel = object : Tunnel {
+        override fun getName(): String = "mahmood-vpn"
+        override fun onStateChange(newState: Tunnel.State) {
+            runOnUiThread {
+                isUp = newState == Tunnel.State.UP
+                if (isUp) {
+                    tunnelState.text = "النفق يعمل • نتحقق من مصافحة الخادم"
+                    tunnelState.setTextColor(cyan)
+                    scheduleHandshakeCheck()
+                } else {
+                    tunnelState.text = "النفق غير متصل"
+                    tunnelState.setTextColor(silver)
+                    handler.removeCallbacks(handshakePoll)
+                }
+                refreshActions()
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = bg
         window.navigationBarColor = bg
         buildScreen()
+        backend = GoBackend(applicationContext)
     }
 
     private fun buildScreen() {
@@ -59,26 +99,28 @@ class MainActivity : Activity() {
         hero.addView(PulseOrb(this).apply {
             layoutParams = LinearLayout.LayoutParams(dp(190), dp(174))
         })
-        hero.addView(label("النفق غير متصل", 19, silver, true).apply { gravity = Gravity.CENTER })
-        hero.addView(label("لا يوجد اتصال نشط حالياً", 12, 0xFF8FA7BD.toInt(), false).apply {
+        tunnelState = label("النفق غير متصل", 19, silver, true).apply { gravity = Gravity.CENTER }
+        hero.addView(tunnelState)
+        hero.addView(label("اتصال WireGuard عبر المحرك الرسمي", 12, 0xFF8FA7BD.toInt(), false).apply {
             gravity = Gravity.CENTER; setPadding(0, dp(7), 0, 0)
         })
         page.addView(hero, matchWrap())
 
         page.addView(label("لوحة التحكم", 16, silver, true).apply { setPadding(0, dp(23), 0, dp(10)) })
-        val connect = actionButton("بدء الاتصال", "محرك النفق لم يُربط بعد", cyan)
-        page.addView(connect, matchWrap())
-        connect.setOnClickListener {
-            Toast.makeText(this, "لن نعرض اتصالاً وهمياً: محرك VPN الحقيقي قيد الدمج والاختبار.", Toast.LENGTH_LONG).show()
-        }
+        connectAction = actionButton("بدء الاتصال", "يتطلب ملف إعداد WireGuard", cyan)
+        page.addView(connectAction, matchWrap())
+        connectAction.setOnClickListener { requestConnect() }
 
-        val import = actionButton("استيراد إعداد WireGuard", "ملف إعداد من جهازك", 0xFFB9C8D8.toInt())
-        val importLp = matchWrap().apply { topMargin = dp(11) }
-        page.addView(import, importLp)
+        disconnectAction = actionButton("قطع الاتصال", "إيقاف نفق WireGuard الحالي", 0xFFFFA7A7.toInt())
+        page.addView(disconnectAction, matchWrap().apply { topMargin = dp(10) })
+        disconnectAction.setOnClickListener { disconnectTunnel() }
+
+        val import = actionButton("استيراد إعداد WireGuard", "ملف .conf من جهازك", 0xFFB9C8D8.toInt())
+        page.addView(import, matchWrap().apply { topMargin = dp(11) })
         import.setOnClickListener {
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
-                type = "*/*"
+                type = "text/*"
             }
             startActivityForResult(intent, pickConfig)
         }
@@ -96,39 +138,188 @@ class MainActivity : Activity() {
         page.addView(statusCard, matchWrap().apply { topMargin = dp(15) })
 
         val note = label(
-            "خصوصيتك أولاً\nيتم فحص بنية الملف محلياً فقط. لا يتم رفعه إلى خادم أو حفظ مفاتيحه في هذه النسخة.",
+            "يتم تحليل الإعداد محلياً. لا نرفع ملفك إلى خادم. حالة تشغيل النفق منفصلة عن إثبات المصافحة الموثّق؛ ولا تتضمن هذه النسخة Kill Switch أو ضمان منع التسرب.",
             11, 0xFF7891A9.toInt(), false
         ).apply { setPadding(dp(3), dp(20), dp(3), 0); gravity = Gravity.CENTER }
         page.addView(note, matchWrap())
-        page.addView(label("MAHMOOD VPN  •  BUILD 0.1.0", 9, 0xFF536B82.toInt(), true).apply {
+        page.addView(label("MAHMOOD VPN  •  BUILD 0.2.0", 9, 0xFF536B82.toInt(), true).apply {
             gravity = Gravity.CENTER; setPadding(0, dp(25), 0, 0); letterSpacing = .12f
         }, matchWrap())
+        refreshActions()
         setContentView(scroll)
     }
 
-    @Deprecated("Deprecated in Android API, retained for broad device compatibility")
+    private fun requestConnect() {
+        if (isStarting || isUp) return
+        if (configText == null) {
+            Toast.makeText(this, "استورد ملف WireGuard أولاً", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val permissionIntent = VpnService.prepare(this)
+        if (permissionIntent != null) {
+            startActivityForResult(permissionIntent, vpnConsent)
+        } else {
+            startTunnel()
+        }
+    }
+
+    private fun startTunnel() {
+        val raw = configText ?: return
+        isStarting = true
+        tunnelState.text = "جارٍ تشغيل محرك WireGuard…"
+        tunnelState.setTextColor(cyan)
+        refreshActions()
+        executor.execute {
+            try {
+                val parsed = ByteArrayInputStream(raw.toByteArray(StandardCharsets.UTF_8)).use { Config.parse(it) }
+                require(parsed.peers.isNotEmpty()) { "لا يوجد Peer صالح في الملف" }
+                val currentBackend = backend ?: GoBackend(applicationContext).also { backend = it }
+                val state = currentBackend.setState(tunnel, Tunnel.State.UP, parsed)
+                check(state == Tunnel.State.UP) { "لم يؤكد محرك WireGuard حالة UP" }
+                activeConfig = parsed
+                runOnUiThread {
+                    isStarting = false
+                    isUp = true
+                    tunnelState.text = "النفق يعمل • ننتظر مصافحة النظير"
+                    tunnelState.setTextColor(cyan)
+                    configState.text = "تم تشغيل محرك WireGuard"
+                    configState.setTextColor(cyan)
+                    refreshActions()
+                    scheduleHandshakeCheck()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    isStarting = false
+                    isUp = false
+                    tunnelState.text = "تعذر تشغيل النفق"
+                    tunnelState.setTextColor(0xFFFF9A9A.toInt())
+                    configState.text = error.message ?: "فشل تشغيل WireGuard"
+                    configState.setTextColor(0xFFFF9A9A.toInt())
+                    refreshActions()
+                    Toast.makeText(this, "فشل الاتصال: ${error.message ?: "خطأ غير معروف"}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun disconnectTunnel() {
+        if (!isUp && !isStarting) return
+        isStarting = false
+        tunnelState.text = "جارٍ قطع الاتصال…"
+        refreshActions()
+        executor.execute {
+            try {
+                backend?.setState(tunnel, Tunnel.State.DOWN, null)
+                activeConfig = null
+                runOnUiThread {
+                    isUp = false
+                    tunnelState.text = "النفق غير متصل"
+                    tunnelState.setTextColor(silver)
+                    configState.text = if (configText == null) "لم يتم استيراد ملف إعداد" else "الإعداد محفوظ مؤقتاً في الذاكرة"
+                    configState.setTextColor(0xFF8FA7BD.toInt())
+                    refreshActions()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    tunnelState.text = "تعذر تأكيد قطع الاتصال"
+                    tunnelState.setTextColor(0xFFFF9A9A.toInt())
+                    Toast.makeText(this, error.message ?: "خطأ أثناء القطع", Toast.LENGTH_LONG).show()
+                    refreshActions()
+                }
+            }
+        }
+    }
+
+    private val handshakePoll = object : Runnable {
+        override fun run() {
+            if (!isUp) return
+            executor.execute {
+                try {
+                    val cfg = activeConfig
+                    val stats = if (cfg != null) backend?.getStatistics(tunnel) else null
+                    val hasHandshake = cfg?.peers?.any { peer ->
+                        (stats?.peer(peer.publicKey)?.latestHandshakeEpochMillis() ?: 0L) > 0L
+                    } ?: false
+                    runOnUiThread {
+                        if (isUp) {
+                            tunnelState.text = if (hasHandshake)
+                                "النفق يعمل • رُصدت مصافحة WireGuard"
+                            else
+                                "النفق يعمل • بانتظار مصافحة النظير"
+                            tunnelState.setTextColor(cyan)
+                            handler.postDelayed(this, 3000)
+                        }
+                    }
+                } catch (_: Exception) {
+                    runOnUiThread {
+                        if (isUp) {
+                            tunnelState.text = "النفق يعمل • تعذّر قراءة حالة النظير"
+                            handler.postDelayed(this, 5000)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun scheduleHandshakeCheck() {
+        handler.removeCallbacks(handshakePoll)
+        handler.postDelayed(handshakePoll, 1200)
+    }
+
+    private fun refreshActions() {
+        if (!::connectAction.isInitialized || !::disconnectAction.isInitialized) return
+        connectAction.alpha = if (isUp || isStarting) .45f else 1f
+        disconnectAction.alpha = if (isUp || isStarting) 1f else .45f
+    }
+
+    @Deprecated("Deprecated in Android API, retained for compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == vpnConsent) {
+            if (resultCode == RESULT_OK) startTunnel()
+            else Toast.makeText(this, "يجب السماح بطلب VPN لبدء النفق", Toast.LENGTH_LONG).show()
+            return
+        }
         if (requestCode != pickConfig || resultCode != RESULT_OK) return
         val uri: Uri = data?.data ?: return
         try {
-            val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                ?: throw IllegalArgumentException("تعذر قراءة الملف")
-            if (text.length > 256 * 1024) throw IllegalArgumentException("حجم الملف أكبر من 256KB")
-            val hasInterface = text.lineSequence().any { it.trim() == "[Interface]" }
-            val hasPeer = text.lineSequence().any { it.trim() == "[Peer]" }
-            val hasPrivateKey = text.lineSequence().any { it.trim().startsWith("PrivateKey") && it.contains("=") }
-            if (!hasInterface || !hasPeer || !hasPrivateKey) {
-                throw IllegalArgumentException("الملف لا يطابق بنية WireGuard الأساسية")
-            }
-            configState.text = "تم التحقق من البنية محلياً ✓  •  جاهز للربط بالمحرك"
+            val bytes = contentResolver.openInputStream(uri)?.use { input ->
+                val output = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    if (total > 256 * 1024) throw IllegalArgumentException("حجم الملف أكبر من 256KB")
+                    output.write(buffer, 0, count)
+                }
+                output.toByteArray()
+            } ?: throw IllegalArgumentException("تعذر قراءة الملف")
+            val candidate = String(bytes, StandardCharsets.UTF_8)
+            bytes.fill(0)
+            val parsed = ByteArrayInputStream(candidate.toByteArray(StandardCharsets.UTF_8)).use { Config.parse(it) }
+            require(parsed.peers.isNotEmpty()) { "يجب أن يحتوي الملف على Peer واحد على الأقل" }
+            configText = candidate
+            configState.text = "تم تحليل إعداد WireGuard محلياً ✓"
             configState.setTextColor(cyan)
-            Toast.makeText(this, "تم التحقق من الملف. لم يبدأ اتصال VPN بعد.", Toast.LENGTH_LONG).show()
-        } catch (e: Exception) {
-            configState.text = "تعذر اعتماد الملف: ${e.message ?: "صيغة غير صالحة"}"
+            Toast.makeText(this, "تم استيراد الإعداد. اضغط بدء الاتصال.", Toast.LENGTH_LONG).show()
+        } catch (error: Exception) {
+            configText = null
+            configState.text = "ملف غير صالح: ${error.message ?: "صيغة غير مدعومة"}"
             configState.setTextColor(0xFFFF9A9A.toInt())
-            Toast.makeText(this, "لم يتم قبول الملف", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "لم يتم قبول ملف الإعداد", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(handshakePoll)
+        if (isFinishing) {
+            try { executor.execute { backend?.setState(tunnel, Tunnel.State.DOWN, null) } } catch (_: Exception) {}
+            executor.shutdown()
+        }
+        super.onDestroy()
     }
 
     private fun actionButton(title: String, subtitle: String, accent: Int): LinearLayout {
