@@ -116,11 +116,11 @@ private object VpnRuntime {
 }
 
 class MainActivity : Activity() {
-    private val backgroundColor = Color.rgb(5, 13, 25)
-    private val surfaceColor = Color.rgb(12, 27, 45)
-    private val cyan = Color.rgb(74, 199, 255)
-    private val silver = Color.rgb(211, 224, 237)
-    private val muted = Color.rgb(129, 153, 177)
+    private val backgroundColor = Color.rgb(8, 15, 24)
+    private val surfaceColor = Color.rgb(17, 31, 44)
+    private val cyan = Color.rgb(112, 211, 226)
+    private val silver = Color.rgb(233, 239, 245)
+    private val muted = Color.rgb(147, 162, 177)
     private val danger = Color.rgb(255, 139, 151)
 
     private val executor = Executors.newSingleThreadExecutor()
@@ -228,26 +228,26 @@ class MainActivity : Activity() {
             bottomMargin = dp(8)
         })
 
-        page.addView(makeText("أهلاً بك في تطبيقك، سيدي الرئيس", 24, silver, true).apply {
+        page.addView(makeText("مرحباً بك في MAHMOOD VPN", 24, silver, true).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(8), 0, dp(12))
         }, matchWrap())
 
         page.addView(makeText(
-            "تحياتنا نحن من تطويرك، وبدونك نحن لا شيء.",
+            "تحكّم في اتصالات WireGuard من مكان واحد.",
             14, 0xFFB6C9DB.toInt(), false
         ).apply {
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(22))
         }, matchWrap())
 
-        page.addView(makeText("هل تريد البدء الآن؟", 16, cyan, true).apply {
+        page.addView(makeText("ابدأ بإضافة إعداد اتصال.", 16, cyan, true).apply {
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(19))
         }, matchWrap())
 
         val start = TextView(this).apply {
-            text = "بدء"
+            text = "ابدأ"
             textSize = 16f
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
             setTextColor(Color.WHITE)
@@ -257,10 +257,10 @@ class MainActivity : Activity() {
             isFocusable = true
             background = GradientDrawable(
                 GradientDrawable.Orientation.RIGHT_LEFT,
-                intArrayOf(0xFF55C9FF.toInt(), 0xFF168BD0.toInt(), 0xFF1266A7.toInt())
+                intArrayOf(0xFF42A9B8.toInt(), 0xFF267D8C.toInt(), 0xFF195A68.toInt())
             ).apply {
                 cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), 0xFF8ADFFF.toInt())
+                setStroke(dp(1), 0xFF78D7E2.toInt())
             }
             elevation = dp(6).toFloat()
             setOnClickListener {
@@ -272,7 +272,7 @@ class MainActivity : Activity() {
         page.addView(start, matchWrap())
 
         page.addView(makeText(
-            "قراءة QR وتحليل ملفات الإعداد تتم محلياً على جهازك.",
+            "تُحلَّل صور QR والإعدادات محلياً على جهازك.",
             10, muted, false
         ).apply {
             gravity = Gravity.CENTER
@@ -299,7 +299,10 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
-            setBackgroundColor(backgroundColor)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xFF080F18.toInt(), 0xFF0C1824.toInt(), 0xFF080F18.toInt())
+            )
             overScrollMode = View.OVER_SCROLL_NEVER
         }
         scroll.setOnApplyWindowInsetsListener { view, insets ->
@@ -317,40 +320,47 @@ class MainActivity : Activity() {
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
-            setPadding(dp(18), dp(16), dp(18), dp(28))
+            setPadding(dp(20), dp(17), dp(20), dp(34))
         }
         scroll.addView(page)
 
         page.addView(buildHeader(), matchWrap())
-        page.addView(makeText("اتصالك. تحت سيطرتك.", 25, silver, true).apply {
-            setPadding(0, dp(22), 0, dp(4))
+        page.addView(makeText("شبكتك. تحت سيطرتك.", 25, silver, true).apply {
+            setPadding(0, dp(18), 0, dp(4))
         }, matchWrap())
-        page.addView(makeText("تحكم واضح، وقياسات فعلية، وإعداد محفوظ بأمان.", 12, muted, false), matchWrap())
+        page.addView(makeText("إدارة بسيطة لاتصال WireGuard.", 11, muted, false), matchWrap())
 
-        page.addView(buildConnectionCard(), matchWrap().apply { topMargin = dp(18) })
+        page.addView(buildConnectionCard(), matchWrap().apply { topMargin = dp(17) })
 
         primaryAction = buildPrimaryAction()
         primaryActionTitle = primaryAction.getChildAt(0) as TextView
         primaryAction.setOnClickListener {
             if (isUp) disconnectTunnel() else requestConnect()
         }
-        page.addView(primaryAction, matchWrap().apply { topMargin = dp(12) })
+        page.addView(primaryAction, matchWrap().apply { topMargin = dp(10) })
 
-        page.addView(buildSpeedDashboard(), matchWrap().apply { topMargin = dp(18) })
-        page.addView(makeSectionTitle("ملف الاتصال", "PROFILE"), matchWrap().apply { topMargin = dp(23) })
+        page.addView(buildSpeedDashboard(), matchWrap().apply { topMargin = dp(16) })
+
+        page.addView(makeSectionTitle("اختر موقع الاتصال", "PROTON FREE"),
+            matchWrap().apply { topMargin = dp(22) })
+        page.addView(buildProtonFreeLocationsCard(),
+            matchWrap().apply { topMargin = dp(10) })
+
+        page.addView(makeSectionTitle("ملفات الاتصال", "ENCRYPTED PROFILES"),
+            matchWrap().apply { topMargin = dp(22) })
         page.addView(buildConfigCard(), matchWrap().apply { topMargin = dp(10) })
         page.addView(buildSavedProfilesAction(), matchWrap().apply { topMargin = dp(8) })
-        page.addView(makeSectionTitle("مواقع Proton المجانية", "10 FREE LOCATIONS"), matchWrap().apply { topMargin = dp(18) })
-        page.addView(buildProtonFreeLocationsCard(), matchWrap().apply { topMargin = dp(10) })
-        page.addView(buildQrActions(), matchWrap().apply { topMargin = dp(9) })
-        page.addView(makeSectionTitle("تشخيص الشبكة", "NETWORK HEALTH"), matchWrap().apply { topMargin = dp(22) })
-        page.addView(buildNetworkDiagnostics(), matchWrap().apply { topMargin = dp(10) })
-        page.addView(buildTrustNotice(), matchWrap().apply { topMargin = dp(17) })
+        page.addView(buildQrActions(), matchWrap().apply { topMargin = dp(8) })
 
-        page.addView(makeText("AL-AARAG SYSTEMS   •   MAHMOOD VPN   •   0.7.2", 9, 0xFF536B82.toInt(), true).apply {
+        page.addView(makeSectionTitle("تفاصيل الشبكة", "DIAGNOSTICS"),
+            matchWrap().apply { topMargin = dp(22) })
+        page.addView(buildNetworkDiagnostics(), matchWrap().apply { topMargin = dp(10) })
+        page.addView(buildTrustNotice(), matchWrap().apply { topMargin = dp(15) })
+
+        page.addView(makeText("AL-AARAG SYSTEMS   •   MAHMOOD VPN   •   1.0.0", 9, 0xFF64788E.toInt(), true).apply {
             gravity = Gravity.CENTER
-            letterSpacing = .08f
-            setPadding(0, dp(24), 0, 0)
+            letterSpacing = .1f
+            setPadding(0, dp(25), 0, 0)
         }, matchWrap())
 
         setContentView(scroll)
@@ -366,7 +376,7 @@ class MainActivity : Activity() {
             layoutDirection = View.LAYOUT_DIRECTION_RTL
             addView(makeText(title, 16, silver, true),
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            addView(makeText(eyebrow, 8, 0xFF62BDEB.toInt(), true).apply {
+            addView(makeText(eyebrow, 8, 0xFF79C8D5.toInt(), true).apply {
                 letterSpacing = .12f
             })
         }
@@ -377,9 +387,9 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xFF112B45.toInt(), 0xFF0A1B2E.toInt(), 0xFF081626.toInt())
+                intArrayOf(0xFF173344.toInt(), 0xFF0D1D2B.toInt(), 0xFF091521.toInt())
             ).apply {
-                cornerRadius = dp(24).toFloat()
+                cornerRadius = dp(22).toFloat()
                 setStroke(dp(1), 0xFF2C5677.toInt())
             }
             elevation = dp(4).toFloat()
@@ -393,15 +403,15 @@ class MainActivity : Activity() {
         }
         val headingCopy = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(makeText("مقياس سرعة الاتصال", 15, silver, true))
-            addView(makeText("معدل النقل الفعلي عبر واجهة النفق", 10, muted, false).apply {
+            addView(makeText("سرعة الاتصال", 15, silver, true))
+            addView(makeText("البيانات المارة عبر النفق", 10, muted, false).apply {
                 setPadding(0, dp(4), 0, 0)
             })
         }
         heading.addView(headingCopy, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         heading.addView(makeText("LIVE", 9, cyan, true).apply {
             letterSpacing = .12f
-            background = rounded(0xFF102E47.toInt(), 24, 0xFF2F7198.toInt())
+            background = rounded(0xFF15303D.toInt(), 24, 0xFF3B8290.toInt())
             setPadding(dp(10), dp(6), dp(10), dp(6))
         })
         card.addView(heading, matchWrap())
@@ -413,7 +423,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(13), 0, dp(10))
         }
         speedDial = SpeedDialView(this)
-        mainRow.addView(speedDial, LinearLayout.LayoutParams(dp(154), dp(154)))
+        mainRow.addView(speedDial, LinearLayout.LayoutParams(dp(146), dp(146)))
 
         val liveValues = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -424,16 +434,16 @@ class MainActivity : Activity() {
         liveDownloadState = makeText("0.0 Mbps", 16, silver, true)
         liveUploadState = makeText("0.0 Mbps", 16, silver, true)
         liveValues.addView(buildSpeedValueRow("↓", "تنزيل مباشر", liveDownloadState, cyan), matchWrap())
-        liveValues.addView(buildSpeedValueRow("↑", "رفع مباشر", liveUploadState, 0xFF8DA8FF.toInt()).apply {
+        liveValues.addView(buildSpeedValueRow("↑", "رفع مباشر", liveUploadState, 0xFF9AAAD5.toInt()).apply {
             setPadding(0, dp(14), 0, 0)
         }, matchWrap())
-        liveValues.addView(makeText("يتحدّث تلقائياً كل ثانية أثناء الاتصال", 9, muted, false).apply {
+        liveValues.addView(makeText("تحديث مباشر أثناء الاتصال", 9, muted, false).apply {
             setPadding(0, dp(12), 0, 0)
         }, matchWrap())
         mainRow.addView(liveValues, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         card.addView(mainRow, matchWrap())
 
-        card.addView(makeText("آخر اختبار سرعة", 11, 0xFFB7C9DB.toInt(), true).apply {
+        card.addView(makeText("نتيجة آخر اختبار", 11, 0xFFC4D0DC.toInt(), true).apply {
             setPadding(0, dp(5), 0, dp(8))
         }, matchWrap())
         val resultRow = LinearLayout(this).apply {
@@ -470,10 +480,10 @@ class MainActivity : Activity() {
             isFocusable = true
             background = GradientDrawable(
                 GradientDrawable.Orientation.RIGHT_LEFT,
-                intArrayOf(0xFF55C9FF.toInt(), 0xFF168BD0.toInt(), 0xFF1266A7.toInt())
+                intArrayOf(0xFF42A9B8.toInt(), 0xFF267D8C.toInt(), 0xFF195A68.toInt())
             ).apply {
                 cornerRadius = dp(15).toFloat()
-                setStroke(dp(1), 0xFF8ADFFF.toInt())
+                setStroke(dp(1), 0xFF78D7E2.toInt())
             }
             setOnClickListener { runSpeedTest() }
         }
@@ -505,9 +515,9 @@ class MainActivity : Activity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            background = rounded(0xFF0A1A2C.toInt(), 13, 0xFF23435F.toInt())
+            background = rounded(0xFF0D1A27.toInt(), 13, 0xFF2A4051.toInt())
             setPadding(dp(5), dp(9), dp(5), dp(8))
-            addView(makeText(eyebrow, 7, 0xFF71C6EF.toInt(), true).apply {
+            addView(makeText(eyebrow, 7, 0xFF79C8D5.toInt(), true).apply {
                 letterSpacing = .08f
             })
             addView(makeText(initial, 11, silver, true).apply { setPadding(0, dp(7), 0, 0) })
@@ -618,12 +628,12 @@ class MainActivity : Activity() {
             layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
         row.addView(
-            buildImportTile("مسح QR بالكاميرا", "قراءة مباشرة", "▦") { startQrScan() },
+            buildImportTile("مسح QR", "قراءة مباشرة", "▦") { startQrScan() },
             LinearLayout.LayoutParams(0, dp(78), 1f)
         )
         row.addView(View(this), LinearLayout.LayoutParams(dp(9), 1))
         row.addView(
-            buildImportTile("اختيار صورة QR", "من المعرض", "▧") { chooseQrImage() },
+            buildImportTile("صورة QR", "من المعرض", "▧") { chooseQrImage() },
             LinearLayout.LayoutParams(0, dp(78), 1f)
         )
         return row
@@ -692,10 +702,10 @@ class MainActivity : Activity() {
             textSize = 9f
             letterSpacing = .08f
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
-            setTextColor(0xFFB6D7EB.toInt())
+            setTextColor(0xFFC0D8E2.toInt())
             gravity = Gravity.CENTER
             setPadding(dp(11), dp(8), dp(11), dp(8))
-            background = rounded(0xFF10243A.toInt(), 30, 0xFF28506E.toInt())
+            background = rounded(0xFF152A37.toInt(), 30, 0xFF28506E.toInt())
         }
         header.addView(engineTag)
         return header
@@ -707,9 +717,9 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_HORIZONTAL
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xFF142F4B.toInt(), 0xFF0B1C30.toInt(), 0xFF091728.toInt())
+                intArrayOf(0xFF193646.toInt(), 0xFF0D1D2B.toInt(), 0xFF091521.toInt())
             ).apply {
-                cornerRadius = dp(27).toFloat()
+                cornerRadius = dp(25).toFloat()
                 setStroke(dp(1), 0xFF2C5677.toInt())
             }
             elevation = dp(7).toFloat()
@@ -724,13 +734,13 @@ class MainActivity : Activity() {
         topLine.addView(makeText("حالة الاتصال", 12, 0xFFB6C9DB.toInt(), true),
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         val liveTag = TextView(this).apply {
-            text = "LOCAL TUNNEL"
+            text = "LOCAL"
             textSize = 8.5f
             letterSpacing = .1f
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
-            setTextColor(0xFF83CFF4.toInt())
+            setTextColor(0xFFA8DCE3.toInt())
             setPadding(dp(9), dp(6), dp(9), dp(6))
-            background = rounded(0xFF102C45.toInt(), 24, 0xFF2D6488.toInt())
+            background = rounded(0xFF15303D.toInt(), 24, 0xFF3B8290.toInt())
         }
         topLine.addView(liveTag)
         card.addView(topLine, matchWrap())
@@ -738,17 +748,17 @@ class MainActivity : Activity() {
         shieldView = ShieldSignalView(this).apply {
             contentDescription = "Animated blue and silver M shield"
         }
-        card.addView(shieldView, LinearLayout.LayoutParams(dp(205), dp(188)).apply {
+        card.addView(shieldView, LinearLayout.LayoutParams(dp(196), dp(178)).apply {
             topMargin = dp(7)
         })
 
-        tunnelState = makeText("النفق غير متصل", 18, silver, true).apply {
+        tunnelState = makeText("غير متصل", 18, silver, true).apply {
             gravity = Gravity.CENTER
         }
         card.addView(tunnelState, matchWrap())
 
         card.addView(
-            makeText("حالة النفق المحلي من محرك WireGuard", 11, 0xFF8DA8C0.toInt(), false).apply {
+            makeText("حالة مباشرة من المحرك", 11, 0xFF9BAEBF.toInt(), false).apply {
                 gravity = Gravity.CENTER
                 setPadding(0, dp(6), 0, 0)
             },
@@ -764,10 +774,10 @@ class MainActivity : Activity() {
             layoutDirection = View.LAYOUT_DIRECTION_RTL
             background = GradientDrawable(
                 GradientDrawable.Orientation.RIGHT_LEFT,
-                intArrayOf(0xFF55C9FF.toInt(), 0xFF168BD0.toInt(), 0xFF1266A7.toInt())
+                intArrayOf(0xFF42A9B8.toInt(), 0xFF267D8C.toInt(), 0xFF195A68.toInt())
             ).apply {
                 cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), 0xFF8ADFFF.toInt())
+                setStroke(dp(1), 0xFF78D7E2.toInt())
             }
             elevation = dp(5).toFloat()
             isClickable = true
@@ -778,7 +788,7 @@ class MainActivity : Activity() {
             if (typedValue.resourceId != 0) foreground = getDrawable(typedValue.resourceId)
         }
 
-        val title = makeText("استورد ملف إعداد للبدء", 15, Color.WHITE, true).apply {
+        val title = makeText("أضف إعداداً للاتصال", 15, Color.WHITE, true).apply {
             gravity = Gravity.CENTER
         }
         action.addView(title, LinearLayout.LayoutParams(
@@ -816,20 +826,20 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), 0, dp(8), 0)
         }
-        details.addView(makeText("إعداد WireGuard", 14, silver, true))
-        configState = makeText("لم تتم إضافة ملف إعداد بعد", 11, muted, false).apply {
+        details.addView(makeText("ملف WireGuard", 14, silver, true))
+        configState = makeText("لا يوجد إعداد محفوظ", 11, muted, false).apply {
             setPadding(0, dp(4), 0, 0)
         }
         details.addView(configState)
         card.addView(details, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
-        card.addView(makeText("استيراد", 11, cyan, true))
+        card.addView(makeText("إضافة", 11, cyan, true))
         return card
     }
 
     private fun buildSavedProfilesAction(): View {
         return TextView(this).apply {
-            text = "إدارة ملفات الاتصال المحفوظة"
+            text = "إدارة الاتصالات المحفوظة"
             textSize = 11f
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
             setTextColor(cyan)
@@ -849,7 +859,7 @@ class MainActivity : Activity() {
             return
         }
         if (profiles.isEmpty()) {
-            Toast.makeText(this, "لا توجد ملفات محفوظة. استورد ملف WireGuard أولاً.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "لا توجد ملفات محفوظة. أضف ملف WireGuard أولاً.", Toast.LENGTH_LONG).show()
             return
         }
         val labels = profiles.map { (if (it.id == activeProfileId) "✓ " else "") + it.name }.toTypedArray()
@@ -1015,9 +1025,9 @@ class MainActivity : Activity() {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     background = rounded(
-                        if (matching.isNullOrEmpty()) 0xFF10263C.toInt() else 0xFF12364A.toInt(),
+                        if (matching.isNullOrEmpty()) 0xFF10263C.toInt() else 0xFF173B46.toInt(),
                         12,
-                        if (matching.isNullOrEmpty()) 0xFF203F5A.toInt() else 0xFF347A91.toInt()
+                        if (matching.isNullOrEmpty()) 0xFF2A4652.toInt() else 0xFF438D98.toInt()
                     )
                     setPadding(dp(9), dp(8), dp(9), dp(8))
                     isClickable = true
@@ -1042,9 +1052,9 @@ class MainActivity : Activity() {
         }
         card.addView(
             makeText(
-                "اضغط على الدولة غير المضافة واختر لصق نص إعداد WireGuard أو اختيار صورة QR من الاستديو. تتم المعالجة محلياً ويُحفظ الإعداد مشفّراً؛ لا تُرفع الصورة أو المفاتيح لأي خادم. " +
-                    "توفّر إعداد لكل دولة يعتمد على ما يسمح به حساب Proton Free، واسم الدولة لا يثبت موقع الخروج.",
-                10, 0xFFFFC77A.toInt(), false
+                "اختر دولة لإضافة إعدادها بصورة QR أو بلصق النص. يُحفظ الإعداد مشفّراً على جهازك. " +
+                    "توفر الدول يعتمد على حساب Proton؛ تحقّق من موقع IP بعد الاتصال.",
+                10, 0xFFE7C98E.toInt(), false
             ).apply { setPadding(0, dp(12), 0, dp(10)) },
             matchWrap()
         )
@@ -1090,9 +1100,9 @@ class MainActivity : Activity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
-            background = rounded(0xFF0D2035.toInt(), 17, 0xFF203D58.toInt())
+            background = rounded(0xFF0D2035.toInt(), 17, 0xFF2A4051.toInt())
             setPadding(dp(13), dp(12), dp(13), dp(12))
-            addView(makeText(eyebrow, 8, 0xFF6FBFE8.toInt(), true).apply {
+            addView(makeText(eyebrow, 8, 0xFF79C8D5.toInt(), true).apply {
                 letterSpacing = .08f
             })
             addView(makeText(value, 13, silver, true).apply {
@@ -1105,14 +1115,14 @@ class MainActivity : Activity() {
     private fun buildTrustNotice(): View {
         val notice = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(0xFF171E2A.toInt(), 17, 0xFF594653.toInt())
+            background = rounded(0xFF241F2C.toInt(), 17, 0xFF5C464F.toInt())
             setPadding(dp(15), dp(14), dp(15), dp(14))
         }
-        notice.addView(makeText("تنبيه أمني مهم", 12, 0xFFFFC4CA.toInt(), true))
+        notice.addView(makeText("تنبيه أمني مهم", 12, 0xFFF0BCC3.toInt(), true))
         notice.addView(
             makeText(
                 "نجاح تشغيل النفق أو رصد مصافحة WireGuard لا يثبت هوية الخادم. تكامل CYBER والتوثيق الأصلي غير مفعّلين في هذه النسخة.",
-                10, 0xFFB6AAB2.toInt(), false
+                10, 0xFFC0B1B8.toInt(), false
             ).apply { setPadding(0, dp(7), 0, 0) },
             matchWrap()
         )
@@ -1125,14 +1135,14 @@ class MainActivity : Activity() {
         if (isUp) {
             isStarting = false
             isDisconnecting = false
-            tunnelState.text = "النفق يعمل محلياً"
-            tunnelState.setTextColor(cyan)
+            tunnelState.text = "متصل"
+            tunnelState.setTextColor(Color.rgb(103, 211, 176))
             shieldView.setConnected(true)
             if (handshakeState.text == "بانتظار البيانات") handshakeState.text = "جارٍ الرصد"
             if (!wasUp) scheduleHandshakeCheck()
         } else {
             if (!isDisconnecting) isStarting = false
-            tunnelState.text = if (isDisconnecting) "جارٍ قطع الاتصال…" else "النفق غير متصل"
+            tunnelState.text = if (isDisconnecting) "جارٍ قطع الاتصال…" else "غير متصل"
             tunnelState.setTextColor(if (isDisconnecting) cyan else silver)
             shieldView.setConnected(false)
             handler.removeCallbacks(handshakePoll)
@@ -1177,12 +1187,12 @@ class MainActivity : Activity() {
                 primaryAction.isEnabled = true
             }
             pendingConfig != null -> {
-                primaryActionTitle.text = "اتصال باستخدام الإعداد المحفوظ"
+                primaryActionTitle.text = "اتصال الآن"
                 primaryAction.alpha = 1f
                 primaryAction.isEnabled = true
             }
             else -> {
-                primaryActionTitle.text = "استورد ملف إعداد للبدء"
+                primaryActionTitle.text = "أضف إعداداً للاتصال"
                 primaryAction.alpha = 1f
                 primaryAction.isEnabled = true
             }
@@ -1192,7 +1202,7 @@ class MainActivity : Activity() {
     private fun requestConnect() {
         if (isStarting || isDisconnecting || isUp) return
         if (pendingConfig == null) {
-            Toast.makeText(this, "استورد ملف WireGuard أولاً", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "أضف ملف WireGuard أولاً", Toast.LENGTH_SHORT).show()
             chooseConfig()
             return
         }
@@ -1242,12 +1252,12 @@ class MainActivity : Activity() {
     private fun startTunnel() {
         val parsed = pendingConfig
         if (parsed == null) {
-            Toast.makeText(this, "استورد إعداد WireGuard أولاً", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "أضف ملف WireGuard أولاً", Toast.LENGTH_SHORT).show()
             return
         }
 
         isStarting = true
-        tunnelState.text = "جارٍ تشغيل محرك WireGuard…"
+        tunnelState.text = "جارٍ الاتصال…"
         tunnelState.setTextColor(cyan)
         refreshActions()
 
@@ -1263,7 +1273,7 @@ class MainActivity : Activity() {
                     isUp = true
                     configState.text = "الإعداد محفوظ ومشفّر؛ جاهز لإعادة الاتصال"
                     configState.setTextColor(cyan)
-                    tunnelState.text = "النفق يعمل محلياً"
+                    tunnelState.text = "متصل"
                     tunnelState.setTextColor(cyan)
                     shieldView.setConnected(true)
                     handshakeState.text = "جارٍ الرصد"
@@ -1308,7 +1318,7 @@ class MainActivity : Activity() {
                     isUp = false
                     configState.text = "تم قطع الاتصال؛ إعدادك محفوظ وجاهز لإعادة الاتصال"
                     configState.setTextColor(muted)
-                    tunnelState.text = "النفق غير متصل"
+                    tunnelState.text = "غير متصل"
                     tunnelState.setTextColor(silver)
                     handshakeState.text = "بانتظار البيانات"
                     shieldView.setConnected(false)
@@ -1463,8 +1473,8 @@ class MainActivity : Activity() {
         if (!allowProfileImport()) return
         AlertDialog.Builder(this)
             .setTitle("${location.flag} ${location.arabicName}")
-            .setMessage("اختر طريقة إضافة إعداد WireGuard لهذه الدولة: صورة QR أو لصق النص الذي نزّلته من Proton.")
-            .setPositiveButton("اختيار صورة QR") { _, _ -> chooseCountryQrImage(location) }
+            .setMessage("اختر طريقة إضافة ملف WireGuard لهذه الدولة: صورة QR أو لصق النص الذي نزّلته من Proton.")
+            .setPositiveButton("صورة QR") { _, _ -> chooseCountryQrImage(location) }
             .setNeutralButton("لصق النص") { _, _ -> promptCountryConfigText(location) }
             .setNegativeButton("إلغاء", null)
             .show()
@@ -1482,7 +1492,7 @@ class MainActivity : Activity() {
             startActivityForResult(Intent.createChooser(intent, "اختر صورة QR للدولة"), pickCountryQrImage)
         } catch (_: Exception) {
             pendingCountryQrLocation = null
-            Toast.makeText(this, "تعذّر فتح الاستديو لاختيار صورة QR", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "تعذّر فتح الاستديو لصورة QR", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -1500,7 +1510,7 @@ class MainActivity : Activity() {
                 android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         }
         AlertDialog.Builder(this)
-            .setTitle("لصق إعداد WireGuard — ${location.arabicName}")
+            .setTitle("لصق ملف WireGuard — ${location.arabicName}")
             .setMessage("الصق النص الكامل الذي يبدأ بـ [Interface] ويتضمن [Peer]. سيُحلّل ويُحفظ محلياً بشكل مشفّر. لا تشاركه مع أحد.")
             .setView(input)
             .setPositiveButton("تحقق واحفظ") { _, _ ->
@@ -1592,12 +1602,12 @@ class MainActivity : Activity() {
             try {
                 val parsed = parseConfig(uri)
                 require(parsed.getPeers().isNotEmpty())
-                runOnUiThread { applyImportedConfig(parsed, "تم استيراد ملف WireGuard محلياً") }
+                runOnUiThread { applyImportedConfig(parsed, "تم إضافة ملف WireGuard محلياً") }
             } catch (error: Exception) {
                 val message = if (error.message?.contains("exceeds 256 KiB", ignoreCase = true) == true) {
                     "حجم ملف الإعداد يتجاوز 256 كيلوبايت"
                 } else {
-                    "الملف لا يحتوي إعداد WireGuard صالحاً"
+                    "الملف لا يحتوي ملف WireGuard صالحاً"
                 }
                 runOnUiThread {
                     pendingImportName = null
@@ -1610,7 +1620,7 @@ class MainActivity : Activity() {
     private fun parseAndSaveConfigFiles(uris: List<Uri>) {
         if (!allowProfileImport() || uris.isEmpty()) return
         if (uris.size > 20) {
-            Toast.makeText(this, "يمكن استيراد 20 ملفاً كحد أقصى في الدفعة الواحدة", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "يمكن إضافة 20 ملفاً كحد أقصى في الدفعة الواحدة", Toast.LENGTH_LONG).show()
             return
         }
         configState.text = "جارٍ فحص ملفات الاتصال محلياً…"
@@ -1640,7 +1650,7 @@ class MainActivity : Activity() {
                         handshakeState.setTextColor(muted)
                         refreshActions()
                         refreshNetworkDiagnostics()
-                        Toast.makeText(this, "تم استيراد " + saved.size + " ملفات وحفظها مشفّرة", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, "تم إضافة " + saved.size + " ملفات وحفظها مشفّرة", Toast.LENGTH_LONG).show()
                     } catch (_: Exception) {
                         pendingImportName = null
                         Toast.makeText(this, "فشل حفظ الدفعة؛ لم تُعتمد أي ملفات جديدة", Toast.LENGTH_LONG).show()
@@ -1649,7 +1659,7 @@ class MainActivity : Activity() {
             } catch (_: Exception) {
                 runOnUiThread {
                     pendingImportName = null
-                    showImportFailure("تعذّر استيراد الدفعة: يوجد ملف غير صالح أو تجاوزت الملفات حدود التخزين. لم تُحفظ الدفعة.")
+                    showImportFailure("تعذّر إضافة الدفعة: يوجد ملف غير صالح أو تجاوزت الملفات حدود التخزين. لم تُحفظ الدفعة.")
                 }
             }
         }
@@ -1672,7 +1682,7 @@ class MainActivity : Activity() {
         executor.execute {
             try {
                 val parsed = parseWireGuardQrText(qrText)
-                runOnUiThread { applyImportedConfig(parsed, "تم استيراد إعداد WireGuard من QR محلياً") }
+                runOnUiThread { applyImportedConfig(parsed, "تم إضافة ملف WireGuard من QR محلياً") }
             } catch (error: Exception) {
                 runOnUiThread { showImportFailure(importErrorMessage(error, fromQr = true)) }
             }
@@ -1686,7 +1696,7 @@ class MainActivity : Activity() {
             try {
                 val qrText = decodeQrImage(uri)
                 val parsed = parseWireGuardQrText(qrText)
-                runOnUiThread { applyImportedConfig(parsed, "تم استيراد إعداد WireGuard من صورة QR محلياً") }
+                runOnUiThread { applyImportedConfig(parsed, "تم إضافة ملف WireGuard من صورة QR محلياً") }
             } catch (error: Exception) {
                 runOnUiThread { showImportFailure(importErrorMessage(error, fromQr = true)) }
             }
@@ -1863,10 +1873,10 @@ class MainActivity : Activity() {
     private fun importErrorMessage(error: Exception, fromQr: Boolean): String {
         return when (error) {
             is ConfigTooLargeException -> "محتوى QR يتجاوز حد 256 كيلوبايت"
-            is InvalidQrPayloadException -> "هذا الرمز لا يحتوي إعداد WireGuard صالحاً"
+            is InvalidQrPayloadException -> "هذا الرمز لا يحتوي ملف WireGuard صالحاً"
             is NotFoundException -> "لم نعثر على رمز QR صالح في الصورة"
             else -> if (fromQr) {
-                "تعذّر قراءة QR؛ استخدم صورة أو رمزاً أوضح يحتوي إعداد WireGuard"
+                "تعذّر قراءة QR؛ استخدم صورة أو رمزاً أوضح يحتوي ملف WireGuard"
             } else {
                 "تعذّر تحليل ملف الإعداد؛ تحقق من صيغته"
             }
@@ -1941,7 +1951,7 @@ class MainActivity : Activity() {
             val uri = data?.data
             pendingCountryQrLocation = null
             if (location == null || uri == null) {
-                Toast.makeText(this, "لم يتم اختيار صورة QR", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "لم يتم صورة QR", Toast.LENGTH_SHORT).show()
             } else {
                 parseAndSaveCountryQrImage(uri, location)
             }
@@ -2063,7 +2073,7 @@ class MainActivity : Activity() {
 
             val centerX = 60f
             val centerY = 59f
-            val accent = if (connected) 0xFF55DBFF.toInt() else 0xFF4BBFFF.toInt()
+            val accent = if (connected) 0xFF79E5E5.toInt() else 0xFF5ACBDA.toInt()
 
             for (index in 0..2) {
                 val progress = (phase + index / 3f) % 1f
@@ -2076,7 +2086,7 @@ class MainActivity : Activity() {
 
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 1.6f
-            paint.color = 0x665FBEEB
+            paint.color = 0x665FC6CE
             canvas.drawCircle(centerX, centerY, 54f, paint)
 
             val shield = Path().apply {
@@ -2097,7 +2107,7 @@ class MainActivity : Activity() {
                 null,
                 Shader.TileMode.CLAMP
             )
-            paint.setShadowLayer(13f, 0f, 4f, 0x6645BFFF)
+            paint.setShadowLayer(13f, 0f, 4f, 0x6645C5CE)
             canvas.drawPath(shield, paint)
             paint.clearShadowLayer()
             paint.shader = null
@@ -2115,7 +2125,7 @@ class MainActivity : Activity() {
 
             paint.shader = LinearGradient(
                 35f, 20f, 85f, 92f,
-                intArrayOf(0xFF1E689A.toInt(), 0xFF0D3559.toInt(), 0xFF071B31.toInt()),
+                intArrayOf(0xFF286E7B.toInt(), 0xFF123C4B.toInt(), 0xFF0A202C.toInt()),
                 null,
                 Shader.TileMode.CLAMP
             )
@@ -2124,15 +2134,15 @@ class MainActivity : Activity() {
 
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 1.35f
-            paint.color = if (connected) 0xFF85E9FF.toInt() else 0xFF72CFFF.toInt()
+            paint.color = if (connected) 0xFF8CE4E7.toInt() else 0xFF71D5DF.toInt()
             canvas.drawPath(inner, paint)
 
             paint.style = Paint.Style.FILL
             paint.textAlign = Paint.Align.CENTER
             paint.typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
             paint.textSize = 42f
-            paint.color = 0xFFE9F5FF.toInt()
-            paint.setShadowLayer(5f, 0f, 2f, 0xAA50C9FF.toInt())
+            paint.color = 0xFFF0F7F9.toInt()
+            paint.setShadowLayer(5f, 0f, 2f, 0xAA50C5CE.toInt())
             canvas.drawText("M", centerX, 73f, paint)
             paint.clearShadowLayer()
 
