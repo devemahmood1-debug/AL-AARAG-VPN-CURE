@@ -143,6 +143,8 @@ jobs:
           grep -Fq 'fun failedRecoveryAttemptsAreBoundedToThree()' app/src/test/java/com/mahmood/vpn/TunnelLifecycleTest.kt
           grep -Fq 'fun duplicateDownEventDoesNotResetRecoveryBudget()' app/src/test/java/com/mahmood/vpn/TunnelLifecycleTest.kt
           grep -Fq 'NetworkQualityMetrics.summarize' app/src/main/java/com/mahmood/vpn/SpeedTestClient.kt
+          grep -Fq 'ThroughputMetrics.megabitsPerSecond' app/src/main/java/com/mahmood/vpn/SpeedTestClient.kt
+          grep -Fq 'fun convertsSixMebibytesInThreeSecondsToDecimalMbps()' app/src/test/java/com/mahmood/vpn/NetworkIntelligenceTest.kt
           grep -Fq 'SplitTunnelRouting.isApplicationRouted' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'startNetworkHandle != finishNetworkHandle' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'jitterMs = result.jitterMs' app/src/main/java/com/mahmood/vpn/MainActivity.kt
