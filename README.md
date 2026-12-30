@@ -2,9 +2,13 @@
 
 Native Android WireGuard client by AL-AARAG SYSTEMS.
 
-## Build 0.7.1 — country profile shortcuts, encrypted multi-profile manager, and network diagnostics
+## Release 1.1.0 — security center, split tunneling, encrypted backup, and diagnostics
 
-- Rebuilt Arabic RTL interface with a dark navy, electric-blue, and brushed-silver visual system.
+- Refined Arabic RTL interface with a Midnight Titanium palette: graphite backgrounds, layered slate surfaces, titanium text, and restrained cyan accents.
+- Five native bottom-navigation tabs: Home, Countries, Profiles, Performance/Diagnostics, and Security, with custom vector icons and selected-state feedback.
+- Country tiles show a green check when a matching profile is stored, highlight the selected/connected profile, and distinguish an active tunnel from a saved profile.
+- Connection toast and persistent foreground notification name the active country profile when it can be identified from the saved profile label.
+- Country recommendations use the user's actual speed-test results while connected through full IPv4 and IPv6 WireGuard routes. Results are compared only on the same validated underlying transport, expire after seven days, and require at least two different tested countries. Measurements are kept separately by transport, and a test is excluded if the access network changes during measurement.
 - New adaptive launcher icon: blue and silver shield with the letter M.
 - Custom animated shield artwork with restrained orbital/ripple motion; animation pauses while the Activity is not visible.
 - Dedicated connection control, local configuration import panel, peer handshake indicator, and explicit trust-boundary notice.
@@ -16,14 +20,18 @@ Native Android WireGuard client by AL-AARAG SYSTEMS.
 - Integrated QR camera scanner for WireGuard text configurations; QR payloads are parsed on-device and never uploaded.
 - Import a QR image from the gallery with bounded image bytes, pixel count, and decode dimensions.
 - QR payloads must contain a valid WireGuard [Interface] section and at least one [Peer]; unrelated QR formats are rejected.
-- Ten Proton Free location shortcuts open the local document picker and prefill the selected country name for a WireGuard profile. They do not create server access or bypass Proton Free's random server assignment/cooldown; the imported profile must be independently generated and its actual endpoint/location verified.
+- Ten Proton Free country entries can activate matching saved profiles or guide first-time setup through a QR image or pasted WireGuard configuration text. Both are parsed locally and saved in the encrypted profile vault. They do not create server access or bypass Proton Free account limits; verify the endpoint and public IP after connecting.
 - Encrypted multi-profile vault for up to 20 WireGuard configurations, with active-profile selection and local deletion. Profile names and configs are stored inside an AES-256-GCM envelope protected by a non-exportable Android Keystore key.
 - One-time migration from the legacy encrypted single-profile vault; legacy data is cleared only after the new encrypted record is written and verified.
-- One-time Arabic welcome screen, shown on first launch and dismissed through an explicit Start action.
+- Arabic first-run welcome screen with a clear start action and local-processing notice.
 - Encrypted local WireGuard profile persistence using AES-256-GCM and a non-exportable Android Keystore key; retained across disconnects and app restarts.
 - Live RX/TX throughput derived from WireGuard GoBackend peer counters, separate from active speed-test results.
 - Download/upload/latency speed test against the dedicated endpoint at https://mahmood-vpn-speedtest.deve-mahmood1.workers.dev, with manual initiation and bounded transfers.
 - Network configuration diagnostics for AllowedIPs coverage, DNS configuration, and MTU; the app does not silently rewrite server settings.
+- Optional per-app split tunneling using WireGuard's native IncludedApplications / ExcludedApplications config attributes and Android VpnService allowed/disallowed application rules. Rules are saved inside the encrypted profile and only take effect after reconnecting.
+- User-triggered DNS leak testing opens dnsleak.dev in an external browser so the test observes that browser's resolver path. The app warns that the chosen browser must be routed through WireGuard under the active per-app split-tunnel rules. This tests the browser only; it is not a universal proof that every app or private-DNS implementation is leak-free.
+- Portable encrypted profile backup using AES-256-GCM, a random salt/nonce, and PBKDF2-HMAC-SHA256 with 600,000 iterations. The backup passphrase is separate from Android Keystore and is never stored by the app. Restore authenticates and validates every WireGuard profile before replacing the local vault. The device Keystore key is not exported.
+- Manual MTU tuning presets (Auto, 1280, 1360, 1380, 1420, 1440). A changed MTU is stored in the encrypted profile and requires reconnecting; compare the existing speed and stability tests after each change. The app does not claim an automatic MTU optimum.
 - Peer handshake timestamp monitoring; freshness is displayed separately from authentication.
 - GitHub Actions debug APK build and artifact upload.
 
@@ -36,7 +44,9 @@ The app invokes the real WireGuard backend to create and stop an Android VPN tun
 - A WireGuard UP state means the local tunnel was established. It does not by itself authenticate the server identity.
 - A recent WireGuard peer handshake is transport/protocol evidence, not the signed native attestation required to authorize an authenticated session.
 - CYBER / cipher-core is not linked into this APK yet. Its current package is a platform-neutral TypeScript core; its documented WireGuard adapter is configuration-validation-only, and its native Android Keystore attestation bridge is not shipped. Do not bypass its trust gate or label an unverified tunnel as authenticated.
-- No Kill Switch, Always-On lockdown guarantee, DNS leak resistance, IPv4/IPv6 leak protection, network-handoff reliability, or physical-device interoperability has been proven.
+- The app does not silently enable Android Lockdown. For a system-enforced kill switch, the user must enable Android Always-on VPN and Block connections without VPN in system settings. This must be verified on the device.
+- DNS resolver observation is an external diagnostic. It does not prove that every app, browser DoH implementation, or Android Private DNS path is leak-free. Resolver results must be interpreted against the DNS provider the user expects.
+- IPv4/IPv6 address comparison and DNS resolver observation are tests, not a guarantee of leak protection. Physical-device routing, split-tunnel behavior, network handoff, Lockdown, and MTU performance still require device-level testing.
 - Imported configuration is persisted only as AES-GCM ciphertext in app-private storage. The AES key is generated and held by Android Keystore and is not included in the repository or exported by the app.
 - Speed tests send bounded measurement payloads to the dedicated Cloudflare Worker endpoint; tests are manual and do not run automatically. The endpoint caps individual transfers at 8 MiB and applies a best-effort per-IP rolling request/byte budget.
 - QR text and private keys are never sent to the QR scanner or written to app logs. Keep server configs, private keys, credentials, and signing keys out of this repository.
@@ -44,6 +54,6 @@ The app invokes the real WireGuard backend to create and stop an Android VPN tun
 
 ## Build and verification
 
-GitHub Actions builds app-debug.apk from the repository's Android project and checks that the arm64 wireguard-go native library plus both Android services are present in the packaged APK. The artifact is a debug build, not a release-signed APK. A production release requires a separately managed signing key, reproducible release build, security review, and physical-device validation.
+GitHub Actions builds app-debug.apk from the repository's Android project and checks that the arm64 wireguard-go native library plus both Android services are present in the packaged APK. The artifact is a debug build, not a release-signed APK. The new security features compile in CI, but must be exercised on a physical Android device before relying on them for sensitive traffic. A production release requires a separately managed signing key, reproducible release build, security review, and physical-device validation.
 
 Do not use this development build for sensitive traffic until the outstanding trust, routing, DNS, IPv4/IPv6, and lifecycle tests pass.

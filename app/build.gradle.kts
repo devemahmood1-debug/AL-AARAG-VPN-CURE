@@ -11,8 +11,8 @@ android {
         applicationId = "com.mahmood.vpn"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "0.7.2"
+        versionCode = 13
+        versionName = "1.1.0"
     }
 
     compileOptions {

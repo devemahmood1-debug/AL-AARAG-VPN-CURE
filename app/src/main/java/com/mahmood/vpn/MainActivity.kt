@@ -3,6 +3,7 @@ package com.mahmood.vpn
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -17,9 +18,13 @@ import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.net.VpnService
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -30,6 +35,7 @@ import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.animation.ValueAnimator
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -51,6 +57,8 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.FilterInputStream
 import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.EnumMap
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -62,7 +70,17 @@ private const val MAX_QR_IMAGE_DIMENSION = 2048
 private const val NOTIFICATION_PERMISSION_REQUEST = 4104
 private const val CAMERA_PERMISSION_REQUEST = 4105
 private const val WELCOME_PREFERENCES = "mahmood_vpn_preferences"
-private const val WELCOME_SEEN_KEY = "welcome_screen_seen"
+private const val WELCOME_SEEN_KEY = "welcome_screen_seen_1_0_0"
+private const val TAB_HOME = 0
+private const val TAB_COUNTRIES = 1
+private const val TAB_PROFILES = 2
+private const val TAB_DIAGNOSTICS = 3
+private const val TAB_SECURITY = 4
+private const val APP_LOCK_REQUEST = 4108
+private const val APP_LOCK_BACKGROUND_TIMEOUT_MS = 30_000L
+private const val EXPORT_BACKUP_REQUEST = 4110
+private const val RESTORE_BACKUP_REQUEST = 4111
+private const val SECURITY_PREFERENCES = "mahmood_vpn_security_v1"
 
 private class ConfigTooLargeException : IOException()
 private class InvalidQrPayloadException : IOException()
@@ -71,10 +89,12 @@ private class InvalidQrPayloadException : IOException()
  * Process-wide owner of GoBackend.
  * The backend service can outlive MainActivity, so it must not retain an Activity.
  */
-private object VpnRuntime {
+internal object VpnRuntime {
     @Volatile private var backendInstance: GoBackend? = null
     @Volatile private var appContext: Context? = null
     @Volatile var activeConfig: Config? = null
+    @Volatile var activeProfileName: String? = null
+    @Volatile var activeCountryName: String? = null
     @Volatile var isUp: Boolean = false
     @Volatile var stateListener: ((Tunnel.State) -> Unit)? = null
 
@@ -97,6 +117,7 @@ private object VpnRuntime {
                 }
             } else {
                 activeConfig = null
+                activeCountryName = null
                 appContext?.let { context ->
                     context.stopService(Intent(context, VpnNotificationService::class.java))
                 }
@@ -116,16 +137,37 @@ private object VpnRuntime {
 }
 
 class MainActivity : Activity() {
-    private val backgroundColor = Color.rgb(5, 13, 25)
-    private val surfaceColor = Color.rgb(12, 27, 45)
-    private val cyan = Color.rgb(74, 199, 255)
-    private val silver = Color.rgb(211, 224, 237)
-    private val muted = Color.rgb(129, 153, 177)
+    private val backgroundColor = Color.rgb(8, 15, 24)
+    private val surfaceColor = Color.rgb(17, 31, 44)
+    private val cyan = Color.rgb(112, 211, 226)
+    private val silver = Color.rgb(233, 239, 245)
+    private val muted = Color.rgb(147, 162, 177)
     private val danger = Color.rgb(255, 139, 151)
 
     private val executor = Executors.newSingleThreadExecutor()
     private val speedTestExecutor = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var tabContentHost: FrameLayout
+    private val tabViews = mutableMapOf<Int, View>()
+    private val bottomNavEntries = mutableListOf<BottomNavEntry>()
+    private var currentTab = TAB_HOME
+    private var autoReconnectCallback: ConnectivityManager.NetworkCallback? = null
+    private var baselineIpv4: String? = null
+    private var baselineIpv6: String? = null
+    private var ipCheckStatus: TextView? = null
+    private var dnsLeakStatus: TextView? = null
+    private var pendingBackupBytes: ByteArray? = null
+    private var pendingRestorePassphrase: CharArray? = null
+    private lateinit var homeProfileNameText: TextView
+    private lateinit var homeProfileStatusText: TextView
+
+    private data class BottomNavEntry(
+        val tab: Int,
+        val root: LinearLayout,
+        val icon: ImageView,
+        val label: TextView
+    )
 
     private lateinit var tunnelState: TextView
     private lateinit var configState: TextView
@@ -146,6 +188,7 @@ class MainActivity : Activity() {
     private lateinit var mtuDiagnosticsState: TextView
 
     private var isSpeedTestRunning = false
+    private var speedTestStartNetworkType: String? = null
     private var lastRxBytes: Long? = null
     private var lastTxBytes: Long? = null
     private var lastStatsAtMs: Long? = null
@@ -153,8 +196,13 @@ class MainActivity : Activity() {
     private var pendingConfig: Config? = null
     private var activeProfileId: String? = null
     private var pendingImportName: String? = null
+    private var pendingCountryQrLocation: ProtonLocation? = null
     private var isStarting = false
     private var isDisconnecting = false
+    private var isProfileEditInProgress = false
+    private var hasEnteredApp = false
+    private var isUnlockPromptActive = false
+    private var backgroundedAtMs: Long? = null
     private var isUp = false
 
     private val pickConfig = 4102
@@ -169,6 +217,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         VpnRuntime.attach(applicationContext)
+        if (isAppLockEnabled() && !requestAppUnlock()) return
         window.statusBarColor = backgroundColor
         window.navigationBarColor = backgroundColor
         window.decorView.systemUiVisibility = 0
@@ -179,12 +228,22 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (isUnlockPromptActive) return
+        val backgroundedAt = backgroundedAtMs
+        if (hasEnteredApp && isAppLockEnabled() && backgroundedAt != null &&
+            SystemClock.elapsedRealtime() - backgroundedAt >= APP_LOCK_BACKGROUND_TIMEOUT_MS) {
+            backgroundedAtMs = null
+            if (!requestAppUnlock()) return
+        } else {
+            backgroundedAtMs = null
+        }
         VpnRuntime.stateListener = tunnelStateListener
         if (::tunnelState.isInitialized) {
             applyTunnelState(if (VpnRuntime.isUp) Tunnel.State.UP else Tunnel.State.DOWN)
         }
         if (::shieldView.isInitialized) shieldView.resumeAnimation()
         if (VpnRuntime.isUp && ::handshakeState.isInitialized) scheduleHandshakeCheck()
+        registerAutoReconnectMonitor()
     }
 
     private fun buildWelcomeScreen() {
@@ -256,10 +315,10 @@ class MainActivity : Activity() {
             isFocusable = true
             background = GradientDrawable(
                 GradientDrawable.Orientation.RIGHT_LEFT,
-                intArrayOf(0xFF55C9FF.toInt(), 0xFF168BD0.toInt(), 0xFF1266A7.toInt())
+                intArrayOf(0xFF42A9B8.toInt(), 0xFF267D8C.toInt(), 0xFF195A68.toInt())
             ).apply {
                 cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), 0xFF8ADFFF.toInt())
+                setStroke(dp(1), 0xFF78D7E2.toInt())
             }
             elevation = dp(6).toFloat()
             setOnClickListener {
@@ -271,7 +330,7 @@ class MainActivity : Activity() {
         page.addView(start, matchWrap())
 
         page.addView(makeText(
-            "قراءة QR وتحليل ملفات الإعداد تتم محلياً على جهازك.",
+            "تُحلَّل صور QR والإعدادات محلياً على جهازك.",
             10, muted, false
         ).apply {
             gravity = Gravity.CENTER
@@ -285,20 +344,69 @@ class MainActivity : Activity() {
         page.animate().alpha(1f).translationY(0f).setDuration(520L).start()
     }
 
+    @Deprecated("Deprecated in Android API 33; retained for consistent back navigation")
+    override fun onBackPressed() {
+        if (::tabContentHost.isInitialized && currentTab != TAB_HOME) {
+            showTab(TAB_HOME)
+            return
+        }
+        super.onBackPressed()
+    }
+
     override fun onPause() {
+        if (hasEnteredApp && isAppLockEnabled() && !isUnlockPromptActive) {
+            backgroundedAtMs = SystemClock.elapsedRealtime()
+        }
         if (VpnRuntime.stateListener === tunnelStateListener) {
             VpnRuntime.stateListener = null
         }
         handler.removeCallbacks(handshakePoll)
+        unregisterAutoReconnectMonitor()
         if (::shieldView.isInitialized) shieldView.pauseAnimation()
         super.onPause()
     }
 
     private fun buildScreen() {
+        hasEnteredApp = true
+        window.statusBarColor = backgroundColor
+        window.navigationBarColor = backgroundColor
+        window.decorView.systemUiVisibility = 0
+
+        val shell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setBackgroundColor(backgroundColor)
+        }
+        tabContentHost = FrameLayout(this)
+        shell.addView(tabContentHost, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+        shell.addView(buildBottomNavigation(), matchWrap())
+        setContentView(shell)
+
+        // Build every tab once so live status controls are initialized even while hidden.
+        tabViews.clear()
+        tabViews[TAB_HOME] = buildHomePage()
+        tabViews[TAB_COUNTRIES] = buildLocationsPage()
+        tabViews[TAB_PROFILES] = buildProfilesPage()
+        tabViews[TAB_DIAGNOSTICS] = buildDiagnosticsPage()
+        tabViews[TAB_SECURITY] = buildSecurityPage()
+
+        showTab(TAB_HOME)
+        restoreSavedConfiguration()
+        updateHomeProfileSummary()
+        refreshNetworkDiagnostics()
+        applyTunnelState(if (VpnRuntime.isUp) Tunnel.State.UP else Tunnel.State.DOWN)
+    }
+
+    private fun createPage(): Pair<ScrollView, LinearLayout> {
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
-            setBackgroundColor(backgroundColor)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xFF080F18.toInt(), 0xFF0C1824.toInt(), 0xFF080F18.toInt())
+            )
             overScrollMode = View.OVER_SCROLL_NEVER
         }
         scroll.setOnApplyWindowInsetsListener { view, insets ->
@@ -312,20 +420,22 @@ class MainActivity : Activity() {
             view.setPadding(0, systemBarInsets.first, 0, systemBarInsets.second)
             insets
         }
-
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
-            setPadding(dp(18), dp(16), dp(18), dp(28))
+            setPadding(dp(18), dp(18), dp(18), dp(28))
         }
         scroll.addView(page)
+        return scroll to page
+    }
 
+    private fun buildHomePage(): View {
+        val (scroll,page) = createPage()
         page.addView(buildHeader(), matchWrap())
-        page.addView(makeText("اتصالك. تحت سيطرتك.", 25, silver, true).apply {
-            setPadding(0, dp(22), 0, dp(4))
+        page.addView(makeText("شبكتك. تحت سيطرتك.", 25, silver, true).apply {
+            setPadding(0, dp(18), 0, dp(4))
         }, matchWrap())
-        page.addView(makeText("تحكم واضح، وقياسات فعلية، وإعداد محفوظ بأمان.", 12, muted, false), matchWrap())
-
+        page.addView(makeText("اتصال واضح. تحكّم كامل.", 11, muted, false), matchWrap())
         page.addView(buildConnectionCard(), matchWrap().apply { topMargin = dp(18) })
 
         primaryAction = buildPrimaryAction()
@@ -333,29 +443,202 @@ class MainActivity : Activity() {
         primaryAction.setOnClickListener {
             if (isUp) disconnectTunnel() else requestConnect()
         }
-        page.addView(primaryAction, matchWrap().apply { topMargin = dp(12) })
+        page.addView(primaryAction, matchWrap().apply { topMargin = dp(11) })
+        page.addView(buildHomeProfileSummary(), matchWrap().apply { topMargin = dp(14) })
+        return scroll
+    }
 
-        page.addView(buildSpeedDashboard(), matchWrap().apply { topMargin = dp(18) })
-        page.addView(makeSectionTitle("ملف الاتصال", "PROFILE"), matchWrap().apply { topMargin = dp(23) })
-        page.addView(buildConfigCard(), matchWrap().apply { topMargin = dp(10) })
-        page.addView(buildSavedProfilesAction(), matchWrap().apply { topMargin = dp(8) })
-        page.addView(makeSectionTitle("مواقع Proton المجانية", "10 FREE LOCATIONS"), matchWrap().apply { topMargin = dp(18) })
-        page.addView(buildProtonFreeLocationsCard(), matchWrap().apply { topMargin = dp(10) })
-        page.addView(buildQrActions(), matchWrap().apply { topMargin = dp(9) })
-        page.addView(makeSectionTitle("تشخيص الشبكة", "NETWORK HEALTH"), matchWrap().apply { topMargin = dp(22) })
-        page.addView(buildNetworkDiagnostics(), matchWrap().apply { topMargin = dp(10) })
-        page.addView(buildTrustNotice(), matchWrap().apply { topMargin = dp(17) })
+    private fun buildHomeProfileSummary(): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(0xFF102331.toInt(), 17, 0xFF2C5662.toInt())
+            setPadding(dp(15), dp(13), dp(15), dp(13))
+            addView(makeText("الدولة / الملف النشط", 10, muted, true))
+        }
+        homeProfileNameText = makeText("جارٍ تحميل الملف…", 16, silver, true).apply {
+            setPadding(0, dp(6), 0, 0)
+        }
+        homeProfileStatusText = makeText("حالة الاتصال", 9, muted, false).apply {
+            setPadding(0, dp(4), 0, 0)
+        }
+        card.addView(homeProfileNameText, matchWrap())
+        card.addView(homeProfileStatusText, matchWrap())
+        card.isClickable = true
+        card.isFocusable = true
+        card.setOnClickListener { showTab(TAB_COUNTRIES,true) }
+        return card
+    }
 
-        page.addView(makeText("AL-AARAG SYSTEMS   •   MAHMOOD VPN   •   0.7.2", 9, 0xFF536B82.toInt(), true).apply {
+    private fun updateHomeProfileSummary() {
+        if (!::homeProfileNameText.isInitialized || !::homeProfileStatusText.isInitialized) return
+        val location = activeProtonLocation()
+        val name = activeProfileName()
+        homeProfileNameText.text = when {
+            location != null -> "${location.flag}  ${location.arabicName}"
+            name != null -> name
+            else -> "لا يوجد ملف اتصال محفوظ"
+        }
+        val connected = VpnRuntime.isUp
+        homeProfileStatusText.text = when {
+            connected && location != null -> "متصل عبر ملف ${location.arabicName}"
+            connected -> "نفق WireGuard نشط"
+            name != null -> "ملف محدد · غير متصل"
+            else -> "اختر دولة لإضافة إعداد الاتصال"
+        }
+        homeProfileStatusText.setTextColor(if (connected) 0xFF79D8B5.toInt() else muted)
+    }
+
+    private fun buildLocationsPage(): View {
+        val (scroll,page) = createPage()
+        page.addView(buildPageHeading("الدول", "اختر دولة تملك ملف اتصالها."), matchWrap())
+        page.addView(buildRecommendationCard(), matchWrap().apply { topMargin = dp(14) })
+        page.addView(buildCountryGrid(), matchWrap().apply { topMargin = dp(15) })
+        page.addView(makeText(
+            "✓ تعني أن ملفاً محفوظاً لهذه الدولة. تظليل الدولة المتصلة يعتمد على اسم الملف المختار، وليس إثباتاً جغرافياً لموقع IP.",
+            9, muted, false
+        ).apply { setPadding(dp(3), dp(13), dp(3), 0) }, matchWrap())
+        return scroll
+    }
+
+    private fun buildProfilesPage(): View {
+        val (scroll,page) = createPage()
+        page.addView(buildPageHeading("ملفات الاتصال", "مفاتيحك محفوظة محلياً بتشفير."), matchWrap())
+        page.addView(buildConfigCard(), matchWrap().apply { topMargin = dp(17) })
+        page.addView(buildSavedProfilesAction(), matchWrap().apply { topMargin = dp(10) })
+        page.addView(buildQrActions(), matchWrap().apply { topMargin = dp(10) })
+        page.addView(makeText(
+            "يمكنك استيراد ملف واحد أو عدة ملفات دفعة واحدة. تُحفظ الإعدادات داخل مخزن AES-GCM المحمي بمفتاح Android Keystore.",
+            10, muted, false
+        ).apply { setPadding(dp(4), dp(13), dp(4), 0) }, matchWrap())
+        return scroll
+    }
+
+    private fun buildDiagnosticsPage(): View {
+        val (scroll,page) = createPage()
+        page.addView(buildPageHeading("الأداء والتشخيص", "قياسات من اتصالك الفعلي."), matchWrap())
+        page.addView(buildSpeedDashboard(), matchWrap().apply { topMargin = dp(17) })
+        page.addView(makeSectionTitle("حالة الشبكة", "NETWORK HEALTH"),
+            matchWrap().apply { topMargin = dp(20) })
+        page.addView(buildNetworkDiagnostics(), matchWrap().apply { topMargin = dp(9) })
+        page.addView(buildTrustNotice(), matchWrap().apply { topMargin = dp(14) })
+        return scroll
+    }
+
+    private fun buildPageHeading(title: String, subtitle: String): View {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(makeText(title, 24, silver, true))
+            addView(makeText(subtitle, 11, muted, false).apply {
+                setPadding(0, dp(5), 0, 0)
+            })
+        }
+    }
+
+    private fun buildBottomNavigation(): View {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(0xFF0B1722.toInt())
+                setStroke(dp(1),0xFF263B49.toInt())
+                cornerRadii = floatArrayOf(dp(18).toFloat(),dp(18).toFloat(),dp(18).toFloat(),dp(18).toFloat(),0f,0f,0f,0f)
+            }
+            setPadding(dp(6),dp(1),dp(6),dp(5))
+        }
+        container.addView(View(this).apply {
+            setBackgroundColor(0xFF263B49.toInt())
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,dp(1)))
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
             gravity = Gravity.CENTER
-            letterSpacing = .08f
-            setPadding(0, dp(24), 0, 0)
-        }, matchWrap())
+            setPadding(0,dp(5),0,0)
+        }
+        bottomNavEntries.clear()
+        val tabs = listOf(
+            Triple(TAB_HOME,"الرئيسية",R.drawable.ic_nav_home),
+            Triple(TAB_COUNTRIES,"الدول",R.drawable.ic_nav_globe),
+            Triple(TAB_PROFILES,"ملفاتي",R.drawable.ic_nav_profiles),
+            Triple(TAB_DIAGNOSTICS,"الأداء",R.drawable.ic_nav_activity),
+            Triple(TAB_SECURITY,"الأمان",R.drawable.ic_nav_security)
+        )
+        tabs.forEach { (tab,labelText,iconRes) ->
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                minimumHeight = dp(57)
+                setPadding(dp(4),dp(5),dp(4),dp(4))
+                isClickable = true
+                isFocusable = true
+                val rippleValue = android.util.TypedValue()
+                theme.resolveAttribute(android.R.attr.selectableItemBackground, rippleValue, true)
+                if (rippleValue.resourceId != 0) foreground = getDrawable(rippleValue.resourceId)
+            }
+            val icon = ImageView(this).apply {
+                setImageResource(iconRes)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setColorFilter(muted)
+                contentDescription = labelText
+            }
+            item.addView(icon,LinearLayout.LayoutParams(dp(23),dp(23)))
+            val label = makeText(labelText,9,muted,false).apply {
+                gravity = Gravity.CENTER
+                setPadding(0,dp(3),0,0)
+            }
+            item.addView(label,matchWrap())
+            item.setOnClickListener {
+                it.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                showTab(tab,tab == TAB_COUNTRIES)
+            }
+            bottomNavEntries.add(BottomNavEntry(tab,item,icon,label))
+            row.addView(item,LinearLayout.LayoutParams(0,dp(60),1f))
+        }
+        container.addView(row,matchWrap())
+        return container
+    }
 
-        setContentView(scroll)
-        restoreSavedConfiguration()
-        refreshNetworkDiagnostics()
-        applyTunnelState(if (VpnRuntime.isUp) Tunnel.State.UP else Tunnel.State.DOWN)
+    private fun showTab(tab: Int, refresh: Boolean = false) {
+        if (!::tabContentHost.isInitialized) return
+        if (refresh || !tabViews.containsKey(tab)) {
+            tabViews[tab] = when (tab) {
+                TAB_COUNTRIES -> buildLocationsPage()
+                TAB_PROFILES -> buildProfilesPage()
+                TAB_DIAGNOSTICS -> buildDiagnosticsPage()
+                TAB_SECURITY -> buildSecurityPage()
+                else -> buildHomePage()
+            }
+        }
+        val page = tabViews[tab] ?: return
+        tabContentHost.removeAllViews()
+        tabContentHost.addView(page,FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        currentTab = tab
+        bottomNavEntries.forEach { entry ->
+            val selected = entry.tab == tab
+            entry.root.background = if (selected) {
+                rounded(0xFF17303B.toInt(),14,0xFF315D68.toInt())
+            } else GradientDrawable().apply { setColor(Color.TRANSPARENT) }
+            entry.root.isSelected = selected
+            entry.root.contentDescription = if (selected) "${entry.label.text}، الشاشة الحالية" else entry.label.text
+            entry.icon.setColorFilter(if (selected) cyan else muted)
+            entry.icon.animate().cancel()
+            entry.icon.animate()
+                .scaleX(if (selected) 1.10f else 1f)
+                .scaleY(if (selected) 1.10f else 1f)
+                .setDuration(150L)
+                .start()
+            entry.label.setTextColor(if (selected) cyan else muted)
+            entry.label.typeface = Typeface.create("sans-serif",
+                if (selected) Typeface.BOLD else Typeface.NORMAL)
+        }
+    }
+
+    private fun refreshCountryTabIfVisible() {
+        if (::tabContentHost.isInitialized && currentTab == TAB_COUNTRIES) {
+            showTab(TAB_COUNTRIES,true)
+        }
     }
 
     private fun makeSectionTitle(title: String, eyebrow: String): View {
@@ -365,7 +648,7 @@ class MainActivity : Activity() {
             layoutDirection = View.LAYOUT_DIRECTION_RTL
             addView(makeText(title, 16, silver, true),
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            addView(makeText(eyebrow, 8, 0xFF62BDEB.toInt(), true).apply {
+            addView(makeText(eyebrow, 8, 0xFF79C8D5.toInt(), true).apply {
                 letterSpacing = .12f
             })
         }
@@ -376,9 +659,9 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xFF112B45.toInt(), 0xFF0A1B2E.toInt(), 0xFF081626.toInt())
+                intArrayOf(0xFF173344.toInt(), 0xFF0D1D2B.toInt(), 0xFF091521.toInt())
             ).apply {
-                cornerRadius = dp(24).toFloat()
+                cornerRadius = dp(22).toFloat()
                 setStroke(dp(1), 0xFF2C5677.toInt())
             }
             elevation = dp(4).toFloat()
@@ -392,15 +675,15 @@ class MainActivity : Activity() {
         }
         val headingCopy = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(makeText("مقياس سرعة الاتصال", 15, silver, true))
-            addView(makeText("معدل النقل الفعلي عبر واجهة النفق", 10, muted, false).apply {
+            addView(makeText("سرعة الاتصال", 15, silver, true))
+            addView(makeText("البيانات المارة عبر النفق", 10, muted, false).apply {
                 setPadding(0, dp(4), 0, 0)
             })
         }
         heading.addView(headingCopy, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         heading.addView(makeText("LIVE", 9, cyan, true).apply {
             letterSpacing = .12f
-            background = rounded(0xFF102E47.toInt(), 24, 0xFF2F7198.toInt())
+            background = rounded(0xFF15303D.toInt(), 24, 0xFF3B8290.toInt())
             setPadding(dp(10), dp(6), dp(10), dp(6))
         })
         card.addView(heading, matchWrap())
@@ -412,7 +695,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(13), 0, dp(10))
         }
         speedDial = SpeedDialView(this)
-        mainRow.addView(speedDial, LinearLayout.LayoutParams(dp(154), dp(154)))
+        mainRow.addView(speedDial, LinearLayout.LayoutParams(dp(146), dp(146)))
 
         val liveValues = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -423,16 +706,16 @@ class MainActivity : Activity() {
         liveDownloadState = makeText("0.0 Mbps", 16, silver, true)
         liveUploadState = makeText("0.0 Mbps", 16, silver, true)
         liveValues.addView(buildSpeedValueRow("↓", "تنزيل مباشر", liveDownloadState, cyan), matchWrap())
-        liveValues.addView(buildSpeedValueRow("↑", "رفع مباشر", liveUploadState, 0xFF8DA8FF.toInt()).apply {
+        liveValues.addView(buildSpeedValueRow("↑", "رفع مباشر", liveUploadState, 0xFF9AAAD5.toInt()).apply {
             setPadding(0, dp(14), 0, 0)
         }, matchWrap())
-        liveValues.addView(makeText("يتحدّث تلقائياً كل ثانية أثناء الاتصال", 9, muted, false).apply {
+        liveValues.addView(makeText("تحديث مباشر أثناء الاتصال", 9, muted, false).apply {
             setPadding(0, dp(12), 0, 0)
         }, matchWrap())
         mainRow.addView(liveValues, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         card.addView(mainRow, matchWrap())
 
-        card.addView(makeText("آخر اختبار سرعة", 11, 0xFFB7C9DB.toInt(), true).apply {
+        card.addView(makeText("نتيجة آخر اختبار", 11, 0xFFC4D0DC.toInt(), true).apply {
             setPadding(0, dp(5), 0, dp(8))
         }, matchWrap())
         val resultRow = LinearLayout(this).apply {
@@ -453,7 +736,7 @@ class MainActivity : Activity() {
         card.addView(resultRow, matchWrap())
 
         speedTestStatus = makeText(
-            "الاختبار يقيس المسار الحالي؛ قد يمر خارج النفق عند استخدام توجيه جزئي.",
+            "تُحفظ نتيجة التوصية فقط عند اتصال VPN وتوجيه IPv4 كاملاً.",
             9, muted, false
         ).apply { setPadding(0, dp(10), 0, dp(8)) }
         card.addView(speedTestStatus, matchWrap())
@@ -469,10 +752,10 @@ class MainActivity : Activity() {
             isFocusable = true
             background = GradientDrawable(
                 GradientDrawable.Orientation.RIGHT_LEFT,
-                intArrayOf(0xFF55C9FF.toInt(), 0xFF168BD0.toInt(), 0xFF1266A7.toInt())
+                intArrayOf(0xFF42A9B8.toInt(), 0xFF267D8C.toInt(), 0xFF195A68.toInt())
             ).apply {
                 cornerRadius = dp(15).toFloat()
-                setStroke(dp(1), 0xFF8ADFFF.toInt())
+                setStroke(dp(1), 0xFF78D7E2.toInt())
             }
             setOnClickListener { runSpeedTest() }
         }
@@ -504,9 +787,9 @@ class MainActivity : Activity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            background = rounded(0xFF0A1A2C.toInt(), 13, 0xFF23435F.toInt())
+            background = rounded(0xFF0D1A27.toInt(), 13, 0xFF2A4051.toInt())
             setPadding(dp(5), dp(9), dp(5), dp(8))
-            addView(makeText(eyebrow, 7, 0xFF71C6EF.toInt(), true).apply {
+            addView(makeText(eyebrow, 7, 0xFF79C8D5.toInt(), true).apply {
                 letterSpacing = .08f
             })
             addView(makeText(initial, 11, silver, true).apply { setPadding(0, dp(7), 0, 0) })
@@ -573,6 +856,7 @@ class MainActivity : Activity() {
     private fun runSpeedTest() {
         if (isSpeedTestRunning || !::speedTestButton.isInitialized) return
         isSpeedTestRunning = true
+        speedTestStartNetworkType = currentNetworkType()
         speedTestButton.isEnabled = false
         speedTestButton.alpha = .65f
         speedTestButton.text = "جارٍ قياس الاتصال…"
@@ -589,7 +873,13 @@ class MainActivity : Activity() {
                     measuredPingState.text = String.format(Locale.US, "%.0f ms", result.latencyMs)
                     measuredDownloadState.text = String.format(Locale.US, "%.1f Mbps", result.downloadMbps)
                     measuredUploadState.text = String.format(Locale.US, "%.1f Mbps", result.uploadMbps)
-                    speedTestStatus.text = if (isUp) "اكتمل الاختبار أثناء اتصال VPN" else "اكتمل الاختبار دون VPN"
+                    val finishNetworkType = currentNetworkType()
+                    speedTestStatus.text = if (isUp) {
+                        saveBenchmarkIfEligible(result, speedTestStartNetworkType, finishNetworkType)
+                    } else {
+                        "اكتمل الاختبار دون VPN؛ لم يُستخدم لترشيح الدول."
+                    }
+                    speedTestStartNetworkType = null
                     isSpeedTestRunning = false
                     speedTestButton.isEnabled = true
                     speedTestButton.alpha = 1f
@@ -617,12 +907,12 @@ class MainActivity : Activity() {
             layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
         row.addView(
-            buildImportTile("مسح QR بالكاميرا", "قراءة مباشرة", "▦") { startQrScan() },
+            buildImportTile("مسح QR", "قراءة مباشرة", "▦") { startQrScan() },
             LinearLayout.LayoutParams(0, dp(78), 1f)
         )
         row.addView(View(this), LinearLayout.LayoutParams(dp(9), 1))
         row.addView(
-            buildImportTile("اختيار صورة QR", "من المعرض", "▧") { chooseQrImage() },
+            buildImportTile("صورة QR", "من المعرض", "▧") { chooseQrImage() },
             LinearLayout.LayoutParams(0, dp(78), 1f)
         )
         return row
@@ -691,10 +981,10 @@ class MainActivity : Activity() {
             textSize = 9f
             letterSpacing = .08f
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
-            setTextColor(0xFFB6D7EB.toInt())
+            setTextColor(0xFFC0D8E2.toInt())
             gravity = Gravity.CENTER
             setPadding(dp(11), dp(8), dp(11), dp(8))
-            background = rounded(0xFF10243A.toInt(), 30, 0xFF28506E.toInt())
+            background = rounded(0xFF152A37.toInt(), 30, 0xFF28506E.toInt())
         }
         header.addView(engineTag)
         return header
@@ -706,9 +996,9 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_HORIZONTAL
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xFF142F4B.toInt(), 0xFF0B1C30.toInt(), 0xFF091728.toInt())
+                intArrayOf(0xFF193646.toInt(), 0xFF0D1D2B.toInt(), 0xFF091521.toInt())
             ).apply {
-                cornerRadius = dp(27).toFloat()
+                cornerRadius = dp(25).toFloat()
                 setStroke(dp(1), 0xFF2C5677.toInt())
             }
             elevation = dp(7).toFloat()
@@ -723,13 +1013,13 @@ class MainActivity : Activity() {
         topLine.addView(makeText("حالة الاتصال", 12, 0xFFB6C9DB.toInt(), true),
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         val liveTag = TextView(this).apply {
-            text = "LOCAL TUNNEL"
+            text = "LOCAL"
             textSize = 8.5f
             letterSpacing = .1f
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
-            setTextColor(0xFF83CFF4.toInt())
+            setTextColor(0xFFA8DCE3.toInt())
             setPadding(dp(9), dp(6), dp(9), dp(6))
-            background = rounded(0xFF102C45.toInt(), 24, 0xFF2D6488.toInt())
+            background = rounded(0xFF15303D.toInt(), 24, 0xFF3B8290.toInt())
         }
         topLine.addView(liveTag)
         card.addView(topLine, matchWrap())
@@ -737,17 +1027,17 @@ class MainActivity : Activity() {
         shieldView = ShieldSignalView(this).apply {
             contentDescription = "Animated blue and silver M shield"
         }
-        card.addView(shieldView, LinearLayout.LayoutParams(dp(205), dp(188)).apply {
+        card.addView(shieldView, LinearLayout.LayoutParams(dp(196), dp(178)).apply {
             topMargin = dp(7)
         })
 
-        tunnelState = makeText("النفق غير متصل", 18, silver, true).apply {
+        tunnelState = makeText("غير متصل", 18, silver, true).apply {
             gravity = Gravity.CENTER
         }
         card.addView(tunnelState, matchWrap())
 
         card.addView(
-            makeText("حالة النفق المحلي من محرك WireGuard", 11, 0xFF8DA8C0.toInt(), false).apply {
+            makeText("حالة مباشرة من المحرك", 11, 0xFF9BAEBF.toInt(), false).apply {
                 gravity = Gravity.CENTER
                 setPadding(0, dp(6), 0, 0)
             },
@@ -763,10 +1053,10 @@ class MainActivity : Activity() {
             layoutDirection = View.LAYOUT_DIRECTION_RTL
             background = GradientDrawable(
                 GradientDrawable.Orientation.RIGHT_LEFT,
-                intArrayOf(0xFF55C9FF.toInt(), 0xFF168BD0.toInt(), 0xFF1266A7.toInt())
+                intArrayOf(0xFF42A9B8.toInt(), 0xFF267D8C.toInt(), 0xFF195A68.toInt())
             ).apply {
                 cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), 0xFF8ADFFF.toInt())
+                setStroke(dp(1), 0xFF78D7E2.toInt())
             }
             elevation = dp(5).toFloat()
             isClickable = true
@@ -777,7 +1067,7 @@ class MainActivity : Activity() {
             if (typedValue.resourceId != 0) foreground = getDrawable(typedValue.resourceId)
         }
 
-        val title = makeText("استورد ملف إعداد للبدء", 15, Color.WHITE, true).apply {
+        val title = makeText("أضف إعداداً للاتصال", 15, Color.WHITE, true).apply {
             gravity = Gravity.CENTER
         }
         action.addView(title, LinearLayout.LayoutParams(
@@ -815,20 +1105,20 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), 0, dp(8), 0)
         }
-        details.addView(makeText("إعداد WireGuard", 14, silver, true))
-        configState = makeText("لم تتم إضافة ملف إعداد بعد", 11, muted, false).apply {
+        details.addView(makeText("ملف WireGuard", 14, silver, true))
+        configState = makeText("لا يوجد إعداد محفوظ", 11, muted, false).apply {
             setPadding(0, dp(4), 0, 0)
         }
         details.addView(configState)
         card.addView(details, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
-        card.addView(makeText("استيراد", 11, cyan, true))
+        card.addView(makeText("إضافة", 11, cyan, true))
         return card
     }
 
     private fun buildSavedProfilesAction(): View {
         return TextView(this).apply {
-            text = "إدارة ملفات الاتصال المحفوظة"
+            text = "إدارة الاتصالات المحفوظة"
             textSize = 11f
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
             setTextColor(cyan)
@@ -848,7 +1138,7 @@ class MainActivity : Activity() {
             return
         }
         if (profiles.isEmpty()) {
-            Toast.makeText(this, "لا توجد ملفات محفوظة. استورد ملف WireGuard أولاً.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "لا توجد ملفات محفوظة. أضف ملف WireGuard أولاً.", Toast.LENGTH_LONG).show()
             return
         }
         val labels = profiles.map { (if (it.id == activeProfileId) "✓ " else "") + it.name }.toTypedArray()
@@ -870,8 +1160,10 @@ class MainActivity : Activity() {
             configState.setTextColor(cyan)
             handshakeState.text = "جاهز بعد الاتصال"
             handshakeState.setTextColor(muted)
+            updateVpnRuntimeProfileIdentity()
             refreshActions()
             refreshNetworkDiagnostics()
+            refreshCountryTabIfVisible()
         } catch (_: Exception) {
             Toast.makeText(this, "تعذّر فتح الملف المحدد؛ بقيت الملفات الأخرى محفوظة", Toast.LENGTH_LONG).show()
         }
@@ -896,8 +1188,11 @@ class MainActivity : Activity() {
                                 pendingConfig = null
                                 configState.text = "لا يوجد ملف اتصال محفوظ"
                                 configState.setTextColor(muted)
+                                updateVpnRuntimeProfileIdentity()
                             } else activateSavedProfile(active)
                             refreshActions()
+                            updateHomeProfileSummary()
+                            refreshCountryTabIfVisible()
                             Toast.makeText(this, "تم حذف ملف الاتصال", Toast.LENGTH_SHORT).show()
                         } catch (_: Exception) {
                             Toast.makeText(this, "تعذّر حذف الملف؛ لم نغيّر الإعداد النشط", Toast.LENGTH_LONG).show()
@@ -950,6 +1245,16 @@ class MainActivity : Activity() {
     }
 
     private fun chooseProtonLocation(location: ProtonLocation) {
+        if (isUp || isStarting || isDisconnecting || VpnRuntime.isUp) {
+            val current = activeProtonLocation()
+            val message = if (current?.countryCode == location.countryCode) {
+                "أنت متصل بالفعل عبر ملف ${location.arabicName}."
+            } else {
+                "افصل اتصال VPN الحالي أولاً قبل اختيار دولة أخرى."
+            }
+            Toast.makeText(this,message,Toast.LENGTH_LONG).show()
+            return
+        }
         if (!allowProfileImport()) return
         val profiles = try {
             ProfileVault.list(this)
@@ -977,29 +1282,7 @@ class MainActivity : Activity() {
                     .setNegativeButton("إلغاء", null)
                     .show()
             }
-            else -> {
-                AlertDialog.Builder(this)
-                    .setTitle("${location.flag} ${location.arabicName}")
-                    .setMessage(
-                        "لا يوجد ملف اتصال محفوظ مصنّف لهذه الدولة. استورد ملف WireGuard من حساب Proton أولاً. " +
-                            "اسم الدولة تصنيف للملف فقط؛ لا يثبت موقع الخادم. تحقّق من Endpoint وعنوان IP بعد الاتصال."
-                    )
-                    .setPositiveButton("استيراد ملف لهذه الدولة") { _, _ ->
-                        if (allowProfileImport()) {
-                            pendingImportName = location.arabicName
-                            chooseConfig()
-                        }
-                    }
-                    .setNeutralButton("فتح بوابة Proton") { _, _ ->
-                        try {
-                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://account.protonvpn.com")))
-                        } catch (_: Exception) {
-                            Toast.makeText(this, "تعذّر فتح بوابة Proton", Toast.LENGTH_LONG).show()
-                        }
-                    }
-                    .setNegativeButton("إلغاء", null)
-                    .show()
-            }
+            else -> chooseCountryImportMethod(location)
         }
     }
 
@@ -1008,6 +1291,301 @@ class MainActivity : Activity() {
      * A country selects only a locally saved profile whose user-assigned name matches it.
      * No server is fabricated and the label is not treated as proof of the exit location.
      */
+    private fun currentNetworkType(): String {
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val active = manager.activeNetwork
+        val activeCapabilities = active?.let { manager.getNetworkCapabilities(it) }
+        val capabilities = if (activeCapabilities != null &&
+            !activeCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+            activeCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+            activeCapabilities
+        } else {
+            manager.allNetworks.mapNotNull { manager.getNetworkCapabilities(it) }
+                .filter {
+                    !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                        it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                        it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                }
+                .sortedBy {
+                    when {
+                        it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 0
+                        it.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> 1
+                        it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> 2
+                        else -> 3
+                    }
+                }.firstOrNull()
+        }
+        return when {
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "wifi"
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "mobile"
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true -> "ethernet"
+            else -> "other"
+        }
+    }
+
+    private fun networkTypeLabel(networkType: String): String = when (networkType) {
+        "wifi" -> "Wi‑Fi"
+        "mobile" -> "بيانات الهاتف"
+        "ethernet" -> "Ethernet"
+        else -> "الشبكة الحالية"
+    }
+
+    private fun activeProfile(): ProfileVault.Profile? {
+        val profiles = runCatching { ProfileVault.list(this) }.getOrNull() ?: return null
+        val id = activeProfileId ?: runCatching { ProfileVault.activeId(this) }.getOrNull()
+        return profiles.firstOrNull { it.id == id }
+    }
+
+    private fun activeProfileName(): String? = activeProfile()?.name
+
+    private fun activeProtonLocation(): ProtonLocation? {
+        val profile = activeProfile() ?: return null
+        return protonFreeLocations.firstOrNull { location ->
+            profilesForLocation(location,listOf(profile)).isNotEmpty()
+        }
+    }
+
+    private fun updateVpnRuntimeProfileIdentity() {
+        val profile = activeProfile()
+        val location = activeProtonLocation()
+        VpnRuntime.activeProfileName = profile?.name
+        VpnRuntime.activeCountryName = location?.arabicName
+        updateHomeProfileSummary()
+    }
+
+    private fun saveBenchmarkIfEligible(
+        result: SpeedTestResult,
+        startNetworkType: String?,
+        finishNetworkType: String
+    ): String {
+        if (!VpnRuntime.isUp || !isUp) {
+            return "لم تُستخدم النتيجة لترشيح الدول؛ الاختبار لم يجرِ عبر نفق نشط."
+        }
+        if (startNetworkType == null || startNetworkType != finishNetworkType) {
+            return "اكتمل الاختبار، لكن تغيّر نوع الشبكة أثناء القياس؛ لم نستخدمه للتوصية."
+        }
+        val config = VpnRuntime.activeConfig
+            ?: return "لم تُحفظ النتيجة؛ تعذّر تحديد إعداد النفق النشط."
+        val allowedRoutes = config.getPeers().flatMap { it.getAllowedIps() }
+            .map { it.toString() }.toSet()
+        val fullIpv4 = "0.0.0.0/0" in allowedRoutes
+        val fullIpv6 = "::/0" in allowedRoutes
+        if (!fullIpv4 || !fullIpv6) {
+            return "لم تُحفظ النتيجة؛ يلزم توجيه IPv4 وIPv6 كاملاً عبر VPN لضمان مسار الاختبار."
+        }
+        val location = activeProtonLocation()
+            ?: return "لم تُحفظ النتيجة؛ الملف النشط غير مصنّف ضمن دول Proton."
+        val networkType = currentNetworkType()
+        return try {
+            CountryBenchmarkStore.save(this,CountryBenchmark(
+                countryCode = location.countryCode,
+                countryName = location.arabicName,
+                latencyMs = result.latencyMs,
+                downloadMbps = result.downloadMbps,
+                uploadMbps = result.uploadMbps,
+                measuredAtMs = System.currentTimeMillis(),
+                networkType = networkType
+            ))
+            val count = CountryBenchmarkStore.recent(this,networkType).size
+            if (count >= 2) {
+                "تم تحديث ترشيح الدول بنتيجة ${location.arabicName} على ${networkTypeLabel(networkType)}."
+            } else {
+                "حُفظ قياس ${location.arabicName}. اختبر دولة أخرى لتكوين ترشيح فعلي."
+            }
+        } catch (_: Exception) {
+            "اكتمل الاختبار، لكن تعذّر حفظ القياس للتوصية."
+        }
+    }
+
+    private fun buildRecommendationCard(): View {
+        val networkType = currentNetworkType()
+        val recent = CountryBenchmarkStore.recent(this,networkType)
+        val best = CountryBenchmarkStore.best(this,networkType)
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xFF173641.toInt(),0xFF102530.toInt())
+            ).apply {
+                cornerRadius = dp(19).toFloat()
+                setStroke(dp(1),0xFF39717A.toInt())
+            }
+            setPadding(dp(15),dp(14),dp(15),dp(14))
+        }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        head.addView(makeText("ترشيح مبني على قياسك",13,silver,true),
+            LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f))
+        head.addView(makeText("LIVE DATA",8,cyan,true).apply {
+            letterSpacing = .08f
+            background = rounded(0xFF153C45.toInt(),20,0xFF39717A.toInt())
+            setPadding(dp(8),dp(5),dp(8),dp(5))
+        })
+        card.addView(head,matchWrap())
+        if (best != null) {
+            val location = protonFreeLocations.firstOrNull { it.countryCode == best.countryCode }
+            card.addView(makeText(
+                "${location?.flag ?: "🌐"}  ${best.countryName}",20,silver,true
+            ).apply { setPadding(0,dp(9),0,dp(3)) },matchWrap())
+            card.addView(makeText(
+                "تنزيل ${String.format(Locale.US,"%.1f",best.downloadMbps)} Mbps  ·  ${String.format(Locale.US,"%.0f",best.latencyMs)} ms",
+                10,0xFFB8D7D9.toInt(),true
+            ),matchWrap())
+            card.addView(makeText(
+                "أفضل قياس من ${recent.size} دول على ${networkTypeLabel(networkType)}. الترتيب حسب التنزيل ثم زمن الاستجابة.",
+                9,muted,false
+            ).apply { setPadding(0,dp(5),0,0) },matchWrap())
+            val choose = TextView(this).apply {
+                text = "عرض الدولة الموصى بها"
+                textSize = 10f
+                typeface = Typeface.create("sans-serif",Typeface.BOLD)
+                setTextColor(cyan)
+                gravity = Gravity.CENTER
+                minimumHeight = dp(38)
+                background = rounded(0xFF102B35.toInt(),11,0xFF39717A.toInt())
+                setOnClickListener {
+                    if (location != null) chooseProtonLocation(location)
+                }
+            }
+            card.addView(choose,matchWrap().apply { topMargin = dp(9) })
+        } else {
+            card.addView(makeText("لا يوجد ترشيح موثوق بعد",15,silver,true)
+                .apply { setPadding(0,dp(10),0,dp(3)) },matchWrap())
+            val missing = (2 - recent.map { it.countryCode }.distinct().size).coerceAtLeast(1)
+            card.addView(makeText(
+                "اختبر ${missing} دولة أخرى على ${networkTypeLabel(networkType)}. نحفظ القياس بعد اتصال فعلي مع توجيه IPv4 وIPv6 كاملاً عبر النفق. صلاحية القياس 7 أيام.",
+                9,muted,false
+            ),matchWrap())
+        }
+        return card
+    }
+
+    private fun buildCountryGrid(): View {
+        val profiles = runCatching { ProfileVault.list(this) }.getOrNull().orEmpty()
+        val selectedId = activeProfileId ?: runCatching { ProfileVault.activeId(this) }.getOrNull()
+        val activeLocation = activeProtonLocation()
+        val recommendation = CountryBenchmarkStore.best(this,currentNetworkType())
+        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        protonFreeLocations.chunked(2).forEach { pair ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutDirection = View.LAYOUT_DIRECTION_RTL
+            }
+            pair.forEachIndexed { index,location ->
+                val matching = profilesForLocation(location,profiles)
+                val ready = matching.isNotEmpty()
+                val selected = matching.any { it.id == selectedId }
+                val connected = VpnRuntime.isUp &&
+                    activeLocation?.countryCode == location.countryCode
+                val benchmark = CountryBenchmarkStore.forCountry(
+                    this@MainActivity,location.countryCode,currentNetworkType()
+                )
+                val recommended = recommendation?.countryCode == location.countryCode
+                row.addView(
+                    buildCountryTile(location,matching.size,ready,selected,connected,recommended,benchmark),
+                    LinearLayout.LayoutParams(0,dp(122),1f)
+                )
+                if (index == 0) row.addView(View(this),LinearLayout.LayoutParams(dp(8),1))
+            }
+            if (pair.size == 1) row.addView(View(this),LinearLayout.LayoutParams(0,1,1f))
+            column.addView(row,matchWrap().apply { topMargin = dp(8) })
+        }
+        return column
+    }
+
+    private fun buildCountryTile(
+        location: ProtonLocation,
+        profileCount: Int,
+        ready: Boolean,
+        selected: Boolean,
+        connected: Boolean,
+        recommended: Boolean,
+        benchmark: CountryBenchmark?
+    ): View {
+        val border = when {
+            connected -> 0xFF65D7B3.toInt()
+            recommended -> 0xFF79C8D5.toInt()
+            selected -> 0xFF4E8793.toInt()
+            ready -> 0xFF365966.toInt()
+            else -> 0xFF273C4C.toInt()
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(
+                    if (connected) 0xFF173B39.toInt()
+                    else if (ready) 0xFF142A35.toInt()
+                    else 0xFF101E2A.toInt(),
+                    0xFF0C1823.toInt()
+                )
+            ).apply {
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(if (connected) 2 else 1),border)
+            }
+            setPadding(dp(10),dp(9),dp(10),dp(8))
+            isClickable = true
+            isFocusable = true
+            val rippleValue = android.util.TypedValue()
+            theme.resolveAttribute(android.R.attr.selectableItemBackground, rippleValue, true)
+            if (rippleValue.resourceId != 0) foreground = getDrawable(rippleValue.resourceId)
+
+            val top = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutDirection = View.LAYOUT_DIRECTION_RTL
+            }
+            addView(top,matchWrap())
+            top.addView(makeText(location.flag,20,silver,true),
+                LinearLayout.LayoutParams(dp(28),dp(28)))
+            val title = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(6),0,0,0)
+                addView(makeText(location.arabicName,11,silver,true))
+                addView(makeText(location.countryCode,8,muted,true).apply {
+                    letterSpacing = .12f
+                    setPadding(0,dp(2),0,0)
+                })
+            }
+            top.addView(title,LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f))
+            top.addView(makeText(if (ready) "✓" else "＋",15,
+                if (ready) 0xFF79D8B5.toInt() else muted,true).apply {
+                gravity = Gravity.CENTER
+                background = rounded(
+                    if (ready) 0xFF173A35.toInt() else 0xFF182A36.toInt(),
+                    20,
+                    if (ready) 0xFF397B68.toInt() else 0xFF304758.toInt()
+                )
+                setPadding(dp(7),dp(3),dp(7),dp(3))
+                contentDescription = if (ready) "ملف محفوظ" else "إضافة ملف"
+            },LinearLayout.LayoutParams(dp(29),dp(29)))
+
+            val status = when {
+                connected -> "متصل الآن"
+                selected -> "الملف محدد"
+                ready -> if (profileCount == 1) "ملف جاهز" else "${profileCount} ملفات"
+                else -> "إضافة مفتاح"
+            }
+            addView(makeText(status,9,
+                if (connected) 0xFF79D8B5.toInt() else if (ready) cyan else muted,true
+            ).apply { setPadding(0,dp(7),0,0) },matchWrap())
+            if (recommended) {
+                addView(makeText("★ موصى بها",8,0xFFE7C98E.toInt(),true)
+                    .apply { setPadding(0,dp(3),0,0) },matchWrap())
+            } else if (benchmark != null) {
+                addView(makeText(
+                    "${String.format(Locale.US,"%.1f",benchmark.downloadMbps)} Mbps · ${String.format(Locale.US,"%.0f",benchmark.latencyMs)} ms",
+                    8,muted,false
+                ).apply { setPadding(0,dp(3),0,0) },matchWrap())
+            }
+            contentDescription = "${location.arabicName}, ${if (ready) "ملف محفوظ" else "لا يوجد ملف"}${if (connected) ", متصل الآن" else ""}"
+            setOnClickListener { chooseProtonLocation(location) }
+        }
+    }
+
     private fun buildProtonFreeLocationsCard(): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1028,7 +1606,7 @@ class MainActivity : Activity() {
                 val matching = savedProfiles?.let { profilesForLocation(location, it) }
                 val status = when {
                     matching == null -> "تعذّرت قراءة الملفات"
-                    matching.isEmpty() -> "إضافة ملف"
+                    matching.isEmpty() -> "إضافة نص أو QR"
                     matching.size == 1 -> "ملف محفوظ"
                     else -> "${matching.size} ملفات محفوظة"
                 }
@@ -1036,9 +1614,9 @@ class MainActivity : Activity() {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     background = rounded(
-                        if (matching.isNullOrEmpty()) 0xFF10263C.toInt() else 0xFF12364A.toInt(),
+                        if (matching.isNullOrEmpty()) 0xFF10263C.toInt() else 0xFF173B46.toInt(),
                         12,
-                        if (matching.isNullOrEmpty()) 0xFF203F5A.toInt() else 0xFF347A91.toInt()
+                        if (matching.isNullOrEmpty()) 0xFF2A4652.toInt() else 0xFF438D98.toInt()
                     )
                     setPadding(dp(9), dp(8), dp(9), dp(8))
                     isClickable = true
@@ -1063,9 +1641,9 @@ class MainActivity : Activity() {
         }
         card.addView(
             makeText(
-                "اضغط على دولة لاختيار ملفها المحفوظ. إذا لم يكن لها ملف، يمكنك استيراده من Proton. " +
-                    "Proton Free يتحكم بتعيين الخادم وقد لا يتيح اختيار كل دولة يدوياً؛ اسم الملف لا يضمن موقع الخروج.",
-                10, 0xFFFFC77A.toInt(), false
+                "اختر دولة لإضافة إعدادها بصورة QR أو بلصق النص. يُحفظ الإعداد مشفّراً على جهازك. " +
+                    "توفر الدول يعتمد على حساب Proton؛ اسم الدولة لا يثبت موقع الخروج. تحقّق من IP.",
+                10, 0xFFE7C98E.toInt(), false
             ).apply { setPadding(0, dp(12), 0, dp(10)) },
             matchWrap()
         )
@@ -1111,9 +1689,9 @@ class MainActivity : Activity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
-            background = rounded(0xFF0D2035.toInt(), 17, 0xFF203D58.toInt())
+            background = rounded(0xFF0D2035.toInt(), 17, 0xFF2A4051.toInt())
             setPadding(dp(13), dp(12), dp(13), dp(12))
-            addView(makeText(eyebrow, 8, 0xFF6FBFE8.toInt(), true).apply {
+            addView(makeText(eyebrow, 8, 0xFF79C8D5.toInt(), true).apply {
                 letterSpacing = .08f
             })
             addView(makeText(value, 13, silver, true).apply {
@@ -1126,14 +1704,14 @@ class MainActivity : Activity() {
     private fun buildTrustNotice(): View {
         val notice = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(0xFF171E2A.toInt(), 17, 0xFF594653.toInt())
+            background = rounded(0xFF241F2C.toInt(), 17, 0xFF5C464F.toInt())
             setPadding(dp(15), dp(14), dp(15), dp(14))
         }
-        notice.addView(makeText("تنبيه أمني مهم", 12, 0xFFFFC4CA.toInt(), true))
+        notice.addView(makeText("تنبيه أمني مهم", 12, 0xFFF0BCC3.toInt(), true))
         notice.addView(
             makeText(
-                "نجاح تشغيل النفق أو رصد مصافحة WireGuard لا يثبت هوية الخادم. تكامل CYBER والتوثيق الأصلي غير مفعّلين في هذه النسخة.",
-                10, 0xFFB6AAB2.toInt(), false
+                "حالة النفق لا تثبت هوية الخادم أو موقع IP. تكامل CYBER غير مفعّل في هذا الإصدار.",
+                10, 0xFFC0B1B8.toInt(), false
             ).apply { setPadding(0, dp(7), 0, 0) },
             matchWrap()
         )
@@ -1146,14 +1724,14 @@ class MainActivity : Activity() {
         if (isUp) {
             isStarting = false
             isDisconnecting = false
-            tunnelState.text = "النفق يعمل محلياً"
-            tunnelState.setTextColor(cyan)
+            tunnelState.text = "متصل"
+            tunnelState.setTextColor(Color.rgb(103, 211, 176))
             shieldView.setConnected(true)
             if (handshakeState.text == "بانتظار البيانات") handshakeState.text = "جارٍ الرصد"
             if (!wasUp) scheduleHandshakeCheck()
         } else {
             if (!isDisconnecting) isStarting = false
-            tunnelState.text = if (isDisconnecting) "جارٍ قطع الاتصال…" else "النفق غير متصل"
+            tunnelState.text = if (isDisconnecting) "جارٍ قطع الاتصال…" else "غير متصل"
             tunnelState.setTextColor(if (isDisconnecting) cyan else silver)
             shieldView.setConnected(false)
             handler.removeCallbacks(handshakePoll)
@@ -1176,12 +1754,19 @@ class MainActivity : Activity() {
         }
         if (::routeDiagnosticsState.isInitialized) refreshNetworkDiagnostics()
         refreshActions()
+        updateHomeProfileSummary()
+        refreshCountryTabIfVisible()
     }
 
     private fun refreshActions() {
         if (!::primaryAction.isInitialized || !::primaryActionTitle.isInitialized) return
 
         when {
+            isProfileEditInProgress -> {
+                primaryActionTitle.text = "جارٍ حفظ إعدادات الاتصال…"
+                primaryAction.alpha = .72f
+                primaryAction.isEnabled = false
+            }
             isStarting -> {
                 primaryActionTitle.text = "جارٍ تشغيل WireGuard…"
                 primaryAction.alpha = .72f
@@ -1198,12 +1783,12 @@ class MainActivity : Activity() {
                 primaryAction.isEnabled = true
             }
             pendingConfig != null -> {
-                primaryActionTitle.text = "اتصال باستخدام الإعداد المحفوظ"
+                primaryActionTitle.text = "اتصال الآن"
                 primaryAction.alpha = 1f
                 primaryAction.isEnabled = true
             }
             else -> {
-                primaryActionTitle.text = "استورد ملف إعداد للبدء"
+                primaryActionTitle.text = "أضف إعداداً للاتصال"
                 primaryAction.alpha = 1f
                 primaryAction.isEnabled = true
             }
@@ -1211,9 +1796,13 @@ class MainActivity : Activity() {
     }
 
     private fun requestConnect() {
+        if (isProfileEditInProgress) {
+            Toast.makeText(this, "انتظر انتهاء حفظ إعدادات الاتصال.", Toast.LENGTH_LONG).show()
+            return
+        }
         if (isStarting || isDisconnecting || isUp) return
         if (pendingConfig == null) {
-            Toast.makeText(this, "استورد ملف WireGuard أولاً", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "أضف ملف WireGuard أولاً", Toast.LENGTH_SHORT).show()
             chooseConfig()
             return
         }
@@ -1261,14 +1850,19 @@ class MainActivity : Activity() {
     }
 
     private fun startTunnel() {
+        if (isProfileEditInProgress) {
+            Toast.makeText(this, "انتظر انتهاء حفظ إعدادات الاتصال.", Toast.LENGTH_LONG).show()
+            return
+        }
         val parsed = pendingConfig
         if (parsed == null) {
-            Toast.makeText(this, "استورد إعداد WireGuard أولاً", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "أضف ملف WireGuard أولاً", Toast.LENGTH_SHORT).show()
             return
         }
 
+        updateVpnRuntimeProfileIdentity()
         isStarting = true
-        tunnelState.text = "جارٍ تشغيل محرك WireGuard…"
+        tunnelState.text = "جارٍ الاتصال…"
         tunnelState.setTextColor(cyan)
         refreshActions()
 
@@ -1284,12 +1878,20 @@ class MainActivity : Activity() {
                     isUp = true
                     configState.text = "الإعداد محفوظ ومشفّر؛ جاهز لإعادة الاتصال"
                     configState.setTextColor(cyan)
-                    tunnelState.text = "النفق يعمل محلياً"
+                    tunnelState.text = "متصل"
                     tunnelState.setTextColor(cyan)
                     shieldView.setConnected(true)
                     handshakeState.text = "جارٍ الرصد"
                     refreshActions()
                     scheduleHandshakeCheck()
+                    updateHomeProfileSummary()
+                    val connectedLabel = VpnRuntime.activeCountryName ?: VpnRuntime.activeProfileName
+                    Toast.makeText(
+                        this,
+                        if (connectedLabel != null) "تم الاتصال عبر ملف $connectedLabel" else "تم اتصال WireGuard",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    refreshCountryTabIfVisible()
                 }
             } catch (_: Exception) {
                 VpnRuntime.activeConfig = null
@@ -1329,7 +1931,7 @@ class MainActivity : Activity() {
                     isUp = false
                     configState.text = "تم قطع الاتصال؛ إعدادك محفوظ وجاهز لإعادة الاتصال"
                     configState.setTextColor(muted)
-                    tunnelState.text = "النفق غير متصل"
+                    tunnelState.text = "غير متصل"
                     tunnelState.setTextColor(silver)
                     handshakeState.text = "بانتظار البيانات"
                     shieldView.setConnected(false)
@@ -1423,6 +2025,10 @@ class MainActivity : Activity() {
     }
 
     private fun allowProfileImport(): Boolean {
+        if (isProfileEditInProgress) {
+            Toast.makeText(this, "انتظر انتهاء حفظ إعداد الملف الحالي.", Toast.LENGTH_LONG).show()
+            return false
+        }
         if (isUp || isStarting || isDisconnecting || VpnRuntime.isUp) {
             Toast.makeText(
                 this,
@@ -1478,6 +2084,135 @@ class MainActivity : Activity() {
     }
 
     private val pickQrImage = 4106
+    private val pickCountryQrImage = 4107
+
+    private fun chooseCountryImportMethod(location: ProtonLocation) {
+        if (!allowProfileImport()) return
+        AlertDialog.Builder(this)
+            .setTitle("${location.flag} ${location.arabicName}")
+            .setMessage("اختر طريقة إضافة ملف WireGuard لهذه الدولة: صورة QR أو لصق النص الذي نزّلته من Proton.")
+            .setPositiveButton("صورة QR") { _, _ -> chooseCountryQrImage(location) }
+            .setNeutralButton("لصق النص") { _, _ -> promptCountryConfigText(location) }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
+
+    private fun chooseCountryQrImage(location: ProtonLocation) {
+        if (!allowProfileImport()) return
+        pendingCountryQrLocation = location
+        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            startActivityForResult(Intent.createChooser(intent, "اختر صورة QR للدولة"), pickCountryQrImage)
+        } catch (_: Exception) {
+            pendingCountryQrLocation = null
+            Toast.makeText(this, "تعذّر فتح الاستديو لصورة QR", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun promptCountryConfigText(location: ProtonLocation) {
+        if (!allowProfileImport()) return
+        val input = EditText(this).apply {
+            setSingleLine(false)
+            minLines = 8
+            maxLines = 14
+            gravity = Gravity.TOP or Gravity.START
+            hint = "[Interface]\\nPrivateKey = …\\nAddress = …\\n\\n[Peer]\\nPublicKey = …\\nEndpoint = …"
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+        AlertDialog.Builder(this)
+            .setTitle("لصق ملف WireGuard — ${location.arabicName}")
+            .setMessage("الصق النص الكامل الذي يبدأ بـ [Interface] ويتضمن [Peer]. سيُحلّل ويُحفظ محلياً بشكل مشفّر. لا تشاركه مع أحد.")
+            .setView(input)
+            .setPositiveButton("تحقق واحفظ") { _, _ ->
+                val raw = input.text?.toString().orEmpty()
+                if (raw.isBlank()) {
+                    Toast.makeText(this, "لم يتم لصق أي نص", Toast.LENGTH_SHORT).show()
+                } else {
+                    parseAndSaveCountryConfigText(raw, location)
+                }
+            }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
+
+    private fun parseAndSaveCountryConfigText(rawText: String, location: ProtonLocation) {
+        if (!allowProfileImport()) return
+        configState.text = "جارٍ التحقق من نص ${location.arabicName} محلياً…"
+        configState.setTextColor(muted)
+        executor.execute {
+            try {
+                val parsed = parseWireGuardQrText(rawText)
+                runOnUiThread { saveCountryProfile(location, parsed) }
+            } catch (error: Exception) {
+                runOnUiThread { showImportFailure(importErrorMessage(error, fromQr = true)) }
+            }
+        }
+    }
+
+    private fun parseAndSaveCountryQrImage(uri: Uri, location: ProtonLocation) {
+        if (!allowProfileImport()) {
+            pendingCountryQrLocation = null
+            return
+        }
+        configState.text = "جارٍ قراءة QR الخاص بـ ${location.arabicName} محلياً…"
+        configState.setTextColor(muted)
+        executor.execute {
+            try {
+                val qrText = decodeQrImage(uri)
+                val parsed = parseWireGuardQrText(qrText)
+                runOnUiThread { saveCountryProfile(location, parsed) }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    pendingCountryQrLocation = null
+                    showImportFailure(importErrorMessage(error, fromQr = true))
+                }
+            }
+        }
+    }
+
+    private fun saveCountryProfile(location: ProtonLocation, parsed: Config) {
+        if (!allowProfileImport()) {
+            pendingCountryQrLocation = null
+            return
+        }
+        try {
+            val serialized = parsed.toWgQuickString()
+            val saved = ProfileVault.save(this, location.englishName, serialized)
+            val persisted = ProfileVault.list(this).firstOrNull { it.id == saved.id }
+                ?: throw IOException("Encrypted profile verification failed")
+            val verified = Config.parse(
+                ByteArrayInputStream(persisted.configText.toByteArray(Charsets.UTF_8))
+            )
+            require(verified.getPeers().isNotEmpty())
+            ProfileVault.setActive(this, persisted.id)
+            activeProfileId = persisted.id
+            pendingConfig = verified
+            updateVpnRuntimeProfileIdentity()
+            pendingCountryQrLocation = null
+            configState.text = "${location.englishName} • محفوظ ومشفّر"
+            configState.setTextColor(cyan)
+            handshakeState.text = "جاهز بعد اختيار الدولة"
+            handshakeState.setTextColor(muted)
+            refreshActions()
+            refreshNetworkDiagnostics()
+            refreshCountryTabIfVisible()
+            Toast.makeText(
+                this,
+                "تم حفظ إعداد ${location.arabicName} مشفّراً. اضغط اتصال للبدء.",
+                Toast.LENGTH_LONG
+            ).show()
+        } catch (_: Exception) {
+            pendingCountryQrLocation = null
+            showImportFailure("تعذّر حفظ إعداد الدولة مشفّراً؛ لم نعتبره محفوظاً.")
+        }
+    }
 
     private fun parseAndApplyConfigFile(uri: Uri) {
         configState.text = "جارٍ فحص ملف الإعداد محلياً…"
@@ -1486,12 +2221,12 @@ class MainActivity : Activity() {
             try {
                 val parsed = parseConfig(uri)
                 require(parsed.getPeers().isNotEmpty())
-                runOnUiThread { applyImportedConfig(parsed, "تم استيراد ملف WireGuard محلياً") }
+                runOnUiThread { applyImportedConfig(parsed, "تم إضافة ملف WireGuard محلياً") }
             } catch (error: Exception) {
                 val message = if (error.message?.contains("exceeds 256 KiB", ignoreCase = true) == true) {
                     "حجم ملف الإعداد يتجاوز 256 كيلوبايت"
                 } else {
-                    "الملف لا يحتوي إعداد WireGuard صالحاً"
+                    "الملف لا يحتوي ملف WireGuard صالحاً"
                 }
                 runOnUiThread {
                     pendingImportName = null
@@ -1504,7 +2239,7 @@ class MainActivity : Activity() {
     private fun parseAndSaveConfigFiles(uris: List<Uri>) {
         if (!allowProfileImport() || uris.isEmpty()) return
         if (uris.size > 20) {
-            Toast.makeText(this, "يمكن استيراد 20 ملفاً كحد أقصى في الدفعة الواحدة", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "يمكن إضافة 20 ملفاً كحد أقصى في الدفعة الواحدة", Toast.LENGTH_LONG).show()
             return
         }
         configState.text = "جارٍ فحص ملفات الاتصال محلياً…"
@@ -1527,6 +2262,7 @@ class MainActivity : Activity() {
                         val selected = saved.first()
                         activeProfileId = selected.id
                         pendingConfig = Config.parse(ByteArrayInputStream(selected.configText.toByteArray(Charsets.UTF_8)))
+                        updateVpnRuntimeProfileIdentity()
                         pendingImportName = null
                         configState.text = saved.size.toString() + " ملفات محفوظة ومشفّرة"
                         configState.setTextColor(cyan)
@@ -1534,7 +2270,8 @@ class MainActivity : Activity() {
                         handshakeState.setTextColor(muted)
                         refreshActions()
                         refreshNetworkDiagnostics()
-                        Toast.makeText(this, "تم استيراد " + saved.size + " ملفات وحفظها مشفّرة", Toast.LENGTH_LONG).show()
+                        refreshCountryTabIfVisible()
+                        Toast.makeText(this, "تم إضافة " + saved.size + " ملفات وحفظها مشفّرة", Toast.LENGTH_LONG).show()
                     } catch (_: Exception) {
                         pendingImportName = null
                         Toast.makeText(this, "فشل حفظ الدفعة؛ لم تُعتمد أي ملفات جديدة", Toast.LENGTH_LONG).show()
@@ -1543,7 +2280,7 @@ class MainActivity : Activity() {
             } catch (_: Exception) {
                 runOnUiThread {
                     pendingImportName = null
-                    showImportFailure("تعذّر استيراد الدفعة: يوجد ملف غير صالح أو تجاوزت الملفات حدود التخزين. لم تُحفظ الدفعة.")
+                    showImportFailure("تعذّر إضافة الدفعة: يوجد ملف غير صالح أو تجاوزت الملفات حدود التخزين. لم تُحفظ الدفعة.")
                 }
             }
         }
@@ -1566,7 +2303,7 @@ class MainActivity : Activity() {
         executor.execute {
             try {
                 val parsed = parseWireGuardQrText(qrText)
-                runOnUiThread { applyImportedConfig(parsed, "تم استيراد إعداد WireGuard من QR محلياً") }
+                runOnUiThread { applyImportedConfig(parsed, "تم إضافة ملف WireGuard من QR محلياً") }
             } catch (error: Exception) {
                 runOnUiThread { showImportFailure(importErrorMessage(error, fromQr = true)) }
             }
@@ -1580,7 +2317,7 @@ class MainActivity : Activity() {
             try {
                 val qrText = decodeQrImage(uri)
                 val parsed = parseWireGuardQrText(qrText)
-                runOnUiThread { applyImportedConfig(parsed, "تم استيراد إعداد WireGuard من صورة QR محلياً") }
+                runOnUiThread { applyImportedConfig(parsed, "تم إضافة ملف WireGuard من صورة QR محلياً") }
             } catch (error: Exception) {
                 runOnUiThread { showImportFailure(importErrorMessage(error, fromQr = true)) }
             }
@@ -1690,6 +2427,7 @@ class MainActivity : Activity() {
                     activeProfileId = saved.id
                     pendingImportName = null
                     pendingConfig = parsed
+                    updateVpnRuntimeProfileIdentity()
                     // Remove the old single-profile copy only after the new encrypted
                     // record has been written and successfully decrypted.
                     runCatching { ConfigVault.clear(this, deleteKey = true) }
@@ -1699,6 +2437,7 @@ class MainActivity : Activity() {
                     handshakeState.setTextColor(muted)
                     refreshActions()
                     refreshNetworkDiagnostics()
+                    refreshCountryTabIfVisible()
                     Toast.makeText(this, status + " • تم حفظ الملف بأمان", Toast.LENGTH_LONG).show()
                 } catch (_: Exception) {
                     pendingImportName = null
@@ -1728,6 +2467,7 @@ class MainActivity : Activity() {
             val selected = profiles.firstOrNull { it.id == preferredId } ?: profiles.first()
             ProfileVault.setActive(this, selected.id)
             activeProfileId = selected.id
+            updateVpnRuntimeProfileIdentity()
             val parsed = Config.parse(ByteArrayInputStream(selected.configText.toByteArray(Charsets.UTF_8)))
             require(parsed.getPeers().isNotEmpty())
             pendingConfig = parsed
@@ -1735,6 +2475,8 @@ class MainActivity : Activity() {
             configState.setTextColor(cyan)
             handshakeState.text = "جاهز بعد الاتصال"
             refreshActions()
+            updateHomeProfileSummary()
+            refreshCountryTabIfVisible()
         } catch (_: Exception) {
             // Fail closed: never erase encrypted data or its Keystore key on read errors.
             pendingConfig = null
@@ -1757,10 +2499,10 @@ class MainActivity : Activity() {
     private fun importErrorMessage(error: Exception, fromQr: Boolean): String {
         return when (error) {
             is ConfigTooLargeException -> "محتوى QR يتجاوز حد 256 كيلوبايت"
-            is InvalidQrPayloadException -> "هذا الرمز لا يحتوي إعداد WireGuard صالحاً"
+            is InvalidQrPayloadException -> "هذا الرمز لا يحتوي ملف WireGuard صالحاً"
             is NotFoundException -> "لم نعثر على رمز QR صالح في الصورة"
             else -> if (fromQr) {
-                "تعذّر قراءة QR؛ استخدم صورة أو رمزاً أوضح يحتوي إعداد WireGuard"
+                "تعذّر قراءة QR؛ استخدم صورة أو رمزاً أوضح يحتوي ملف WireGuard"
             } else {
                 "تعذّر تحليل ملف الإعداد؛ تحقق من صيغته"
             }
@@ -1805,6 +2547,45 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
 
+
+        if (requestCode == EXPORT_BACKUP_REQUEST) {
+            val uri = if (resultCode == RESULT_OK) data?.data else null
+            if (uri == null) {
+                pendingBackupBytes?.fill(0)
+                pendingBackupBytes = null
+                return
+            }
+            writeEncryptedBackup(uri)
+            return
+        }
+        if (requestCode == RESTORE_BACKUP_REQUEST) {
+            val uri = if (resultCode == RESULT_OK) data?.data else null
+            val passphrase = pendingRestorePassphrase
+            pendingRestorePassphrase = null
+            if (uri == null || passphrase == null) {
+                passphrase?.fill('\u0000')
+                return
+            }
+            restoreEncryptedBackup(uri, passphrase)
+            return
+        }
+        if (requestCode == APP_LOCK_REQUEST) {
+            isUnlockPromptActive = false
+            if (resultCode == RESULT_OK) {
+                backgroundedAtMs = null
+                if (!hasEnteredApp) buildScreen()
+                VpnRuntime.stateListener = tunnelStateListener
+                if (::tunnelState.isInitialized) {
+                    applyTunnelState(if (VpnRuntime.isUp) Tunnel.State.UP else Tunnel.State.DOWN)
+                }
+                if (::shieldView.isInitialized) shieldView.resumeAnimation()
+                if (VpnRuntime.isUp && ::handshakeState.isInitialized) scheduleHandshakeCheck()
+                registerAutoReconnectMonitor()
+            } else {
+                finish()
+            }
+            return
+        }
         val scanResult = IntentIntegrator.parseActivityResult(requestCode, resultCode, data)
         if (scanResult != null) {
             val contents = scanResult.contents
@@ -1827,6 +2608,18 @@ class MainActivity : Activity() {
 
         if (resultCode != RESULT_OK) {
             if (requestCode == pickConfig) pendingImportName = null
+            if (requestCode == pickCountryQrImage) pendingCountryQrLocation = null
+            return
+        }
+        if (requestCode == pickCountryQrImage) {
+            val location = pendingCountryQrLocation
+            val uri = data?.data
+            pendingCountryQrLocation = null
+            if (location == null || uri == null) {
+                Toast.makeText(this, "لم يتم صورة QR", Toast.LENGTH_SHORT).show()
+            } else {
+                parseAndSaveCountryQrImage(uri, location)
+            }
             return
         }
         if (requestCode == pickConfig) {
@@ -1852,6 +2645,10 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        pendingBackupBytes?.fill(0)
+        pendingBackupBytes = null
+        pendingRestorePassphrase?.fill('\u0000')
+        pendingRestorePassphrase = null
         handler.removeCallbacks(handshakePoll)
         if (VpnRuntime.stateListener === tunnelStateListener) {
             VpnRuntime.stateListener = null
@@ -1861,6 +2658,632 @@ class MainActivity : Activity() {
         executor.shutdown()
         speedTestExecutor.shutdownNow()
         super.onDestroy()
+    }
+
+
+    private fun buildSecurityPage(): View {
+        val (scroll, page) = createPage()
+        page.addView(buildPageHeading("مركز الأمان", "حماية الجهاز والنفق — بإعدادات قابلة للتحقق."), matchWrap())
+        page.addView(makeSecurityCard("قفل التطبيق",
+            if (isAppLockEnabled()) "مفعّل • تحقق عند التشغيل وبعد 30 ثانية بالخلفية" else "متوقف • فعّله لحماية فتح التطبيق",
+            "تفعيل / إيقاف") { toggleAppLock() }, matchWrap().apply { topMargin = dp(16) })
+        page.addView(makeSecurityCard("إعادة الاتصال بعد تبديل الشبكة",
+            if (isAutoReconnectEnabled()) "مفعّلة أثناء بقاء التطبيق في الذاكرة" else "متوقفة",
+            "تغيير") { toggleAutoReconnect() }, matchWrap().apply { topMargin = dp(9) })
+        page.addView(makeSecurityCard("Always-on VPN و Lockdown",
+            "إعدادات النظام هي التي تفرض منع المرور خارج VPN. لا يستطيع التطبيق تفعيل Lockdown بصمت.",
+            "فتح إعدادات VPN") { openSystemVpnSettings() }, matchWrap().apply { topMargin = dp(9) })
+
+        val ipCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(0xFF102536.toInt(), 18, 0xFF31566A.toInt())
+            setPadding(dp(15), dp(14), dp(15), dp(14))
+        }
+        ipCard.addView(makeText("مقارنة عنوان الخروج", 14, silver, true), matchWrap())
+        ipCard.addView(makeText(
+            "سجّل عنوانك قبل VPN ثم افحصه بعد الاتصال. هذه مقارنة IP عام فقط وليست اختبار DNS leak كاملاً.",
+            10, muted, false
+        ).apply { setPadding(0, dp(6), 0, dp(10)) }, matchWrap())
+        ipCheckStatus = makeText("لم تُجرَ مقارنة بعد.", 10, 0xFFB8D7D9.toInt(), true)
+        ipCard.addView(ipCheckStatus!!, matchWrap())
+        val buttons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        buttons.addView(makeSecurityAction("تسجيل الأساس") { captureBaselineIp() },
+            LinearLayout.LayoutParams(0, dp(45), 1f))
+        buttons.addView(View(this), LinearLayout.LayoutParams(dp(8), 1))
+        buttons.addView(makeSecurityAction("فحص الآن") { compareExitIp() },
+            LinearLayout.LayoutParams(0, dp(45), 1f))
+        ipCard.addView(buttons, matchWrap().apply { topMargin = dp(10) })
+        page.addView(ipCard, matchWrap().apply { topMargin = dp(12) })
+
+        page.addView(makeSecurityCard("تقسيم التطبيقات (Split Tunneling)",
+            "اختر التطبيقات التي تمر عبر النفق أو تستثنيها. يتطلب قطع الاتصال لتعديل الملف.",
+            "إدارة التطبيقات") { chooseSplitTunnelMode() }, matchWrap().apply { topMargin = dp(9) })
+        page.addView(makeSecurityCard("ضبط MTU",
+            "قيم WireGuard يدوية مع خيار Auto. بعد التغيير أعد الاتصال وقارن السرعة والاستقرار.",
+            "ضبط MTU") { chooseMtuPreset() }, matchWrap().apply { topMargin = dp(9) })
+        page.addView(makeSecurityCard("اختبار DNS Leak",
+            "يرصد خوادم DNS التي أجابت عن أسماء اختبار فريدة. يتطلب اتصال VPN وموافقتك على إرسال استعلامات إلى dnsleak.dev.",
+            "تشغيل الاختبار") { confirmDnsLeakTest() }, matchWrap().apply { topMargin = dp(9) })
+        dnsLeakStatus = makeText("لم يُجرَ اختبار DNS بعد.", 10, 0xFFB8D7D9.toInt(), false)
+        page.addView(dnsLeakStatus!!, matchWrap().apply {
+            topMargin = dp(8); leftMargin = dp(4); rightMargin = dp(4)
+        })
+        page.addView(makeSecurityCard("نسخة احتياطية مشفّرة",
+            "تصدير أو استعادة جميع ملفات WireGuard بكلمة مرور مستقلة؛ لا يتم تصدير مفتاح Android Keystore.",
+            "نسخ / استعادة") { showBackupActions() }, matchWrap().apply { topMargin = dp(9) })
+        page.addView(makeSecurityCard("التوجيه و DNS و MTU",
+            "عرض إعدادات الملف لا يثبت عدم وجود تسرب. راجع صفحة الأداء للتفاصيل.",
+            "فتح التشخيص") { showTab(TAB_DIAGNOSTICS) }, matchWrap().apply { topMargin = dp(9) })
+        page.addView(makeText(
+            "Kill Switch النهائي: فعّل Always-on VPN لهذا التطبيق ثم خيار Android «Block connections without VPN». تحقّق منه يدوياً في إعدادات النظام.",
+            10, 0xFFE7C98E.toInt(), false
+        ).apply { setPadding(dp(4), dp(14), dp(4), 0) }, matchWrap())
+        return scroll
+    }
+
+    private fun makeSecurityCard(title: String, description: String, actionLabel: String, action: () -> Unit): View {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            background = rounded(0xFF0D2030.toInt(), 16, 0xFF29485C.toInt())
+            setPadding(dp(13), dp(12), dp(13), dp(12))
+            val copy = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(makeText(title, 12, silver, true))
+                addView(makeText(description, 9, muted, false).apply { setPadding(0, dp(4), 0, 0) })
+            }
+            addView(copy, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(makeText(actionLabel, 9, cyan, true).apply {
+                gravity = Gravity.CENTER
+                background = rounded(0xFF153342.toInt(), 10, 0xFF376574.toInt())
+                setPadding(dp(9), dp(9), dp(9), dp(9))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { action() }
+            })
+        }
+    }
+
+    private fun makeSecurityAction(label: String, action: () -> Unit): View =
+        makeText(label, 10, cyan, true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(0xFF153342.toInt(), 11, 0xFF376574.toInt())
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { action() }
+        }
+
+    private fun securityPrefs() = getSharedPreferences(SECURITY_PREFERENCES, Context.MODE_PRIVATE)
+    private fun isAppLockEnabled() = securityPrefs().getBoolean("app_lock", false)
+    private fun isAutoReconnectEnabled() = securityPrefs().getBoolean("auto_reconnect", false)
+
+    private fun requestAppUnlock(): Boolean {
+        val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        if (!keyguard.isDeviceSecure) {
+            securityPrefs().edit().putBoolean("app_lock", false).apply()
+            Toast.makeText(this, "قفل الشاشة غير مضبوط؛ أوقفنا قفل التطبيق بأمان.", Toast.LENGTH_LONG).show()
+            return true
+        }
+        val intent = keyguard.createConfirmDeviceCredentialIntent(
+            "فتح MAHMOOD VPN", "أكد هويتك للوصول إلى ملفات الاتصال."
+        )
+        if (intent == null) {
+            Toast.makeText(this, "تعذّر فتح تحقق قفل الجهاز؛ لم نعرض بيانات التطبيق.", Toast.LENGTH_LONG).show()
+            finish()
+            return false
+        }
+        isUnlockPromptActive = true
+        try {
+            startActivityForResult(intent, APP_LOCK_REQUEST)
+        } catch (_: Exception) {
+            isUnlockPromptActive = false
+            Toast.makeText(this, "تعذّر فتح شاشة التحقق.", Toast.LENGTH_LONG).show()
+            finish()
+        }
+        return false
+    }
+
+    private fun toggleAppLock() {
+        if (isAppLockEnabled()) {
+            securityPrefs().edit().putBoolean("app_lock", false).apply()
+            refreshSecurityTab()
+            Toast.makeText(this, "تم إيقاف قفل التطبيق.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        if (!keyguard.isDeviceSecure) {
+            AlertDialog.Builder(this).setTitle("قفل الشاشة مطلوب")
+                .setMessage("اضبط PIN أو كلمة مرور أو بصمة من إعدادات Android أولاً.")
+                .setPositiveButton("إعدادات الأمان") { _, _ ->
+                    startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
+                }.setNegativeButton("إلغاء", null).show()
+            return
+        }
+        securityPrefs().edit().putBoolean("app_lock", true).apply()
+        refreshSecurityTab()
+        Toast.makeText(this, "سيُطلب تحقق الجهاز عند التشغيل أو بعد مرور 30 ثانية في الخلفية.", Toast.LENGTH_LONG).show()
+    }
+
+    private fun toggleAutoReconnect() {
+        val enabled = !isAutoReconnectEnabled()
+        securityPrefs().edit().putBoolean("auto_reconnect", enabled).apply()
+        if (enabled) registerAutoReconnectMonitor() else unregisterAutoReconnectMonitor()
+        refreshSecurityTab()
+        Toast.makeText(this,
+            if (enabled) "إعادة الاتصال مفعّلة عند رصد شبكة صالحة أثناء فتح التطبيق."
+            else "تم إيقاف إعادة الاتصال التلقائي.", Toast.LENGTH_LONG).show()
+    }
+
+    private fun refreshSecurityTab() {
+        if (::tabContentHost.isInitialized && currentTab == TAB_SECURITY) showTab(TAB_SECURITY, true)
+    }
+
+    private fun openSystemVpnSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
+        } catch (_: Exception) {
+            try { startActivity(Intent(Settings.ACTION_SETTINGS)) } catch (_: Exception) {
+                Toast.makeText(this, "تعذّر فتح إعدادات Android.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun registerAutoReconnectMonitor() {
+        if (autoReconnectCallback != null || !isAutoReconnectEnabled()) return
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val caps = manager.getNetworkCapabilities(network) ?: return
+                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
+                handler.postDelayed({
+                    if (isAutoReconnectEnabled() && !VpnRuntime.isUp && !isStarting &&
+                        !isDisconnecting && !isProfileEditInProgress && pendingConfig != null) startTunnel()
+                }, 1400L)
+            }
+        }
+        try {
+            manager.registerDefaultNetworkCallback(callback)
+            autoReconnectCallback = callback
+        } catch (_: Exception) {
+            autoReconnectCallback = null
+        }
+    }
+
+    private fun unregisterAutoReconnectMonitor() {
+        val callback = autoReconnectCallback ?: return
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        runCatching { manager.unregisterNetworkCallback(callback) }
+        autoReconnectCallback = null
+    }
+
+    private fun fetchPublicIp(ipv6: Boolean): String {
+        val endpoint = if (ipv6) "https://api6.ipify.org" else "https://api.ipify.org"
+        val connection = URL(endpoint).openConnection() as HttpURLConnection
+        connection.connectTimeout = 6500
+        connection.readTimeout = 6500
+        connection.requestMethod = "GET"
+        return try {
+            val value = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText().trim() }
+            require(value.length in 2..64 && value.none { it.isWhitespace() })
+            value
+        } finally { connection.disconnect() }
+    }
+
+    private fun captureBaselineIp() {
+        if (VpnRuntime.isUp) {
+            ipCheckStatus?.text = "افصل VPN أولاً لتسجيل عنوان الشبكة الأساسية."
+            return
+        }
+        ipCheckStatus?.text = "جارٍ جلب عنوان الشبكة الأساسية…"
+        executor.execute {
+            val v4 = runCatching { fetchPublicIp(false) }.getOrNull()
+            val v6 = runCatching { fetchPublicIp(true) }.getOrNull()
+            runOnUiThread {
+                baselineIpv4 = v4
+                baselineIpv6 = v6
+                ipCheckStatus?.text = if (v4 == null && v6 == null)
+                    "تعذّر جلب عنوان IP. افحص الإنترنت وحاول مجدداً."
+                else "تم تسجيل الأساس مؤقتاً: IPv4 " + (v4 ?: "غير متاح") +
+                    " • IPv6 " + (v6 ?: "غير متاح")
+            }
+        }
+    }
+
+    private fun isCurrentAppExcludedFromVpn(): Boolean {
+        val profile = runCatching { activeStoredProfile() }.getOrNull() ?: return false
+        val included = interfaceOptionValues(profile.configText, "IncludedApplications")
+        val excluded = interfaceOptionValues(profile.configText, "ExcludedApplications")
+        return (included.isNotEmpty() && packageName !in included) || packageName in excluded
+    }
+
+    private fun compareExitIp() {
+        if (VpnRuntime.isUp && isCurrentAppExcludedFromVpn()) {
+            ipCheckStatus?.text = "وضع Include يستثني تطبيق MAHMOOD VPN نفسه من قائمة التطبيقات الممرّرة. افتح فحص IP في متصفح موجود ضمن القائمة."
+            try {
+                startActivity(Intent.createChooser(
+                    Intent(Intent.ACTION_VIEW, Uri.parse("https://api.ipify.org")),
+                    "اختيار متصفح يمر عبر VPN"
+                ))
+            } catch (_: Exception) {
+                Toast.makeText(this, "تعذّر فتح فحص IP في المتصفح.", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
+        if (!VpnRuntime.isUp) {
+            ipCheckStatus?.text = "اتصل عبر VPN أولاً ثم نفّذ المقارنة."
+            return
+        }
+        if (baselineIpv4 == null && baselineIpv6 == null) {
+            ipCheckStatus?.text = "سجّل عنوان الشبكة الأساسية قبل الاتصال أولاً."
+            return
+        }
+        ipCheckStatus?.text = "جارٍ فحص عنوان الخروج عبر النفق…"
+        executor.execute {
+            val v4 = runCatching { fetchPublicIp(false) }.getOrNull()
+            val v6 = runCatching { fetchPublicIp(true) }.getOrNull()
+            runOnUiThread {
+                val v4Text = when {
+                    baselineIpv4 == null && v4 == null -> "IPv4 غير متاح"
+                    baselineIpv4 == null -> "IPv4 متاح الآن؛ لا يوجد أساس للمقارنة"
+                    v4 == null -> "تعذّر فحص IPv4"
+                    v4 == baselineIpv4 -> "تحذير: IPv4 لم يتغير عن الأساس"
+                    else -> "IPv4 تغيّر عن الأساس"
+                }
+                val v6Text = when {
+                    baselineIpv6 == null && v6 == null -> "IPv6 غير متاح"
+                    baselineIpv6 == null -> "IPv6 متاح الآن؛ لا يوجد أساس للمقارنة"
+                    v6 == null -> "IPv6 غير متاح عبر الاختبار"
+                    v6 == baselineIpv6 -> "تحذير: IPv6 لم يتغير عن الأساس"
+                    else -> "IPv6 تغيّر عن الأساس"
+                }
+                ipCheckStatus?.text = v4Text + " • " + v6Text + ". مقارنة IP وليست شهادة منع تسرب."
+            }
+        }
+    }
+
+
+    private data class LaunchableVpnApp(val label: String, val packageName: String)
+
+    private fun activeStoredProfile(): ProfileVault.Profile? {
+        val profiles = ProfileVault.list(this)
+        val active = activeProfileId ?: ProfileVault.activeId(this)
+        return profiles.firstOrNull { it.id == active } ?: profiles.firstOrNull()
+    }
+
+    private fun interfaceOptionValues(configText: String, keyName: String): Set<String> {
+        val lines = configText.lineSequence().toList()
+        val start = lines.indexOfFirst { it.trim().equals("[Interface]", true) }
+        if (start < 0) return emptySet()
+        for (i in start + 1 until lines.size) {
+            if (lines[i].trim().startsWith("[") && lines[i].trim().endsWith("]")) break
+            val key = lines[i].substringBefore('=', "").trim()
+            if (key.equals(keyName, true)) {
+                return lines[i].substringAfter('=', "").split(',').map { it.trim() }
+                    .filter { it.isNotBlank() }.toSet()
+            }
+        }
+        return emptySet()
+    }
+
+    private fun chooseSplitTunnelMode() {
+        if (!allowProfileImport()) return
+        val profile = runCatching { activeStoredProfile() }.getOrNull()
+        if (profile == null) {
+            Toast.makeText(this, "احفظ ملف WireGuard أولاً.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val choices = arrayOf(
+            "تمرير تطبيقات محددة فقط عبر VPN (Include)",
+            "تمرير كل التطبيقات عدا المحددة (Exclude)",
+            "إلغاء تقسيم التطبيقات والعودة إلى الكل"
+        )
+        AlertDialog.Builder(this).setTitle("طريقة تقسيم الاتصال")
+            .setItems(choices) { _, which ->
+                when (which) {
+                    0 -> chooseAppsForSplit(profile, true)
+                    1 -> chooseAppsForSplit(profile, false)
+                    2 -> applyProfileEdit(included = emptySet(), excluded = emptySet())
+                }
+            }.setNegativeButton("إلغاء", null).show()
+    }
+
+    private fun chooseAppsForSplit(profile: ProfileVault.Profile, includeOnly: Boolean) {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = packageManager.queryIntentActivities(intent, 0)
+            .mapNotNull { info ->
+                val activity = info.activityInfo ?: return@mapNotNull null
+                val pkg = activity.packageName
+                if (pkg == packageName) return@mapNotNull null
+                val label = runCatching { info.loadLabel(packageManager).toString() }
+                    .getOrDefault(pkg).take(64)
+                LaunchableVpnApp(label, pkg)
+            }
+            .distinctBy { it.packageName }
+            .sortedBy { it.label.lowercase(Locale.ROOT) }
+        if (apps.isEmpty()) {
+            Toast.makeText(this, "لم يعثر Android على تطبيقات قابلة للاختيار.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val currentKey = if (includeOnly) "IncludedApplications" else "ExcludedApplications"
+        val existing = interfaceOptionValues(profile.configText, currentKey)
+        val checked = BooleanArray(apps.size) { apps[it].packageName in existing }
+        val labels = apps.map { it.label + "\n" + it.packageName }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle(if (includeOnly) "التطبيقات المسموح لها عبر VPN" else "التطبيقات المستثناة من VPN")
+            .setMultiChoiceItems(labels, checked) { _, which, selected -> checked[which] = selected }
+            .setPositiveButton("حفظ الاختيار") { _, _ ->
+                val selected = apps.indices.filter { checked[it] }.map { apps[it].packageName }.toSet()
+                if (includeOnly && selected.isEmpty()) {
+                    Toast.makeText(this, "اختر تطبيقاً واحداً على الأقل أو ألغِ التقسيم.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                if (includeOnly) applyProfileEdit(included = selected, excluded = null)
+                else applyProfileEdit(included = null, excluded = selected)
+            }
+            .setNegativeButton("إلغاء", null).show()
+    }
+
+    private fun chooseMtuPreset() {
+        if (!allowProfileImport()) return
+        val options = arrayOf("Auto — إزالة MTU الصريح", "1280", "1360", "1380", "1420", "1440")
+        AlertDialog.Builder(this).setTitle("قيمة MTU للملف الحالي")
+            .setItems(options) { _, which ->
+                val value = when (which) {
+                    0 -> null
+                    1 -> 1280
+                    2 -> 1360
+                    3 -> 1380
+                    4 -> 1420
+                    else -> 1440
+                }
+                applyProfileEdit(mtu = value, updateMtu = true)
+            }.setNegativeButton("إلغاء", null).show()
+    }
+
+    private fun applyProfileEdit(
+        included: Set<String>? = null,
+        excluded: Set<String>? = null,
+        mtu: Int? = null,
+        updateMtu: Boolean = false
+    ) {
+        if (!allowProfileImport() || isProfileEditInProgress) return
+        isProfileEditInProgress = true
+        refreshActions()
+        executor.execute {
+            try {
+                val profile = activeStoredProfile() ?: throw IOException("No saved profile")
+                val updated = WireGuardProfileEditor.update(
+                    profile.configText,
+                    includedApplications = included,
+                    excludedApplications = excluded,
+                    mtu = mtu,
+                    updateMtu = updateMtu
+                )
+                val parsed = Config.parse(ByteArrayInputStream(updated.toByteArray(Charsets.UTF_8)))
+                require(parsed.getPeers().isNotEmpty())
+                val saved = ProfileVault.save(this, profile.name, updated, profile.id)
+                check(ProfileVault.list(this).any { it.id == saved.id && it.configText == updated })
+                runOnUiThread {
+                    isProfileEditInProgress = false
+                    activeProfileId = saved.id
+                    pendingConfig = parsed
+                    updateVpnRuntimeProfileIdentity()
+                    configState.text = saved.name + " • حُدّث الإعداد المشفّر"
+                    configState.setTextColor(cyan)
+                    handshakeState.text = "جاهز بعد إعادة الاتصال"
+                    refreshActions()
+                    updateHomeProfileSummary()
+                    refreshCountryTabIfVisible()
+                    refreshSecurityTab()
+                    Toast.makeText(this, "تم حفظ التعديل. أعد الاتصال لتطبيقه.", Toast.LENGTH_LONG).show()
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    isProfileEditInProgress = false
+                    refreshActions()
+                    Toast.makeText(this, "فشل تعديل الملف؛ لم يتم اعتماد إعداد غير صالح.", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun confirmDnsLeakTest() {
+        if (!VpnRuntime.isUp) {
+            Toast.makeText(this, "اتصل عبر WireGuard أولاً.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://dnsleak.dev"))
+        val browserPackage = runCatching { browserIntent.resolveActivity(packageManager)?.packageName }.getOrNull()
+        val profile = runCatching { activeStoredProfile() }.getOrNull()
+        val included = profile?.let { interfaceOptionValues(it.configText, "IncludedApplications") }.orEmpty()
+        val excluded = profile?.let { interfaceOptionValues(it.configText, "ExcludedApplications") }.orEmpty()
+        val splitWarning = when {
+            included.isNotEmpty() && (browserPackage == null || browserPackage !in included) ->
+                "ملفك يستخدم Include. يجب أن يكون المتصفح الذي ستختاره ضمن التطبيقات المسموح بها، وإلا سيخرج الاختبار خارج VPN."
+            browserPackage != null && browserPackage in excluded ->
+                "المتصفح الافتراضي مستثنى من VPN. اختر متصفحاً آخر غير مستثنى أو عدّل التقسيم."
+            else ->
+                "إذا كان Split Tunneling مفعّلاً، تأكد أن المتصفح المختار يمر عبر VPN."
+        }
+        AlertDialog.Builder(this)
+            .setTitle("اختبار DNS في المتصفح")
+            .setMessage(
+                "سيُفتح dnsleak.dev في متصفح خارجي لإجراء اختبار resolver من مسار المتصفح نفسه. " +
+                "قد يرى الموقع عناوين IP لخوادم DNS التي تستعلم عنه. لا تشارك رابط نتيجة الاختبار علناً.\n\n" +
+                splitWarning + "\n\nالاختبار يقيس المتصفح فقط، ولا يثبت خلو كل التطبيقات من التسرب."
+            )
+            .setPositiveButton("فتح المتصفح") { _, _ ->
+                try {
+                    startActivity(Intent.createChooser(browserIntent, "اختيار متصفح لاختبار DNS"))
+                    dnsLeakStatus?.text = "تم فتح المتصفح. شغّل اختبار DNS في dnsleak.dev وتأكد أن المتصفح يمر عبر VPN."
+                } catch (_: Exception) {
+                    dnsLeakStatus?.text = "لم يتم العثور على متصفح لفتح الاختبار."
+                    Toast.makeText(this, "تعذّر فتح المتصفح.", Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton("إلغاء", null).show()
+    }
+
+    private fun showBackupActions() {
+        AlertDialog.Builder(this).setTitle("النسخ الاحتياطي المشفّر")
+            .setItems(arrayOf("إنشاء نسخة مشفّرة", "استعادة نسخة مشفّرة")) { _, which ->
+                if (which == 0) promptBackupPassphrase() else promptRestorePassphrase()
+            }.setNegativeButton("إلغاء", null).show()
+    }
+
+    private fun promptBackupPassphrase() {
+        val password = EditText(this).apply {
+            hint = "كلمة مرور النسخة (12 حرفاً على الأقل)"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val confirmation = EditText(this).apply {
+            hint = "تأكيد كلمة المرور"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(password, matchWrap())
+            addView(confirmation, matchWrap())
+        }
+        AlertDialog.Builder(this).setTitle("تشفير النسخة الاحتياطية")
+            .setMessage("استخدم كلمة مرور قوية واحفظها خارج الهاتف. لا يمكن استعادة النسخة بدونها.")
+            .setView(panel)
+            .setPositiveButton("متابعة") { _, _ ->
+                val first = password.text.toString()
+                val second = confirmation.text.toString()
+                if (first.length < 12 || first != second) {
+                    Toast.makeText(this, "كلمتا المرور غير متطابقتين أو أقصر من 12 حرفاً.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                createEncryptedBackup(first.toCharArray())
+            }
+            .setNegativeButton("إلغاء", null).show()
+    }
+
+    private fun createEncryptedBackup(passphrase: CharArray) {
+        executor.execute {
+            try {
+                val profiles = ProfileVault.list(this)
+                if (profiles.isEmpty()) throw IOException("No profiles to back up")
+                val bytes = EncryptedBackup.encrypt(profiles, ProfileVault.activeId(this), passphrase)
+                runOnUiThread {
+                    pendingBackupBytes?.fill(0)
+                    pendingBackupBytes = bytes
+                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "application/octet-stream"
+                        putExtra(Intent.EXTRA_TITLE, "MAHMOOD-VPN-backup.mvpn")
+                    }
+                    startActivityForResult(intent, EXPORT_BACKUP_REQUEST)
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "فشل إنشاء النسخة: " + (error.message ?: "خطأ"), Toast.LENGTH_LONG).show()
+                }
+            } finally {
+                passphrase.fill('\u0000')
+            }
+        }
+    }
+
+    private fun promptRestorePassphrase() {
+        val password = EditText(this).apply {
+            hint = "كلمة مرور النسخة"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        AlertDialog.Builder(this).setTitle("استعادة نسخة مشفّرة")
+            .setMessage("الاستعادة تستبدل قائمة الملفات المحفوظة الحالية. سيتم التحقق من جميع الملفات قبل الاستبدال.")
+            .setView(password)
+            .setPositiveButton("اختيار النسخة") { _, _ ->
+                val pass = password.text.toString()
+                if (pass.length < 12) {
+                    Toast.makeText(this, "كلمة المرور غير صالحة.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                pendingRestorePassphrase?.fill('\u0000')
+                pendingRestorePassphrase = pass.toCharArray()
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/octet-stream"
+                }
+                startActivityForResult(intent, RESTORE_BACKUP_REQUEST)
+            }.setNegativeButton("إلغاء", null).show()
+    }
+
+    private fun writeEncryptedBackup(uri: Uri) {
+        val bytes = pendingBackupBytes ?: return
+        pendingBackupBytes = null
+        executor.execute {
+            try {
+                contentResolver.openOutputStream(uri, "w")?.use { it.write(bytes) }
+                    ?: throw IOException("Cannot open destination")
+                runOnUiThread {
+                    Toast.makeText(this, "تم حفظ النسخة المشفّرة. احتفظ بكلمة المرور.", Toast.LENGTH_LONG).show()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "فشل كتابة النسخة: " + (error.message ?: "خطأ"), Toast.LENGTH_LONG).show()
+                }
+            } finally { bytes.fill(0) }
+        }
+    }
+
+    private fun restoreEncryptedBackup(uri: Uri, passphrase: CharArray) {
+        if (isProfileEditInProgress || VpnRuntime.isUp || isStarting || isDisconnecting) {
+            passphrase.fill('\u0000')
+            Toast.makeText(this, "اقطع اتصال VPN وانتظر انتهاء أي تعديل قبل الاستعادة.", Toast.LENGTH_LONG).show()
+            return
+        }
+        isProfileEditInProgress = true
+        refreshActions()
+        executor.execute {
+            try {
+                if (VpnRuntime.isUp || isStarting || isDisconnecting) throw IOException("قطع اتصال VPN قبل الاستعادة")
+                val bytes = contentResolver.openInputStream(uri)?.use { input ->
+                    val output = ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        if (total > 3 * 1024 * 1024) throw IOException("Backup file exceeds 3 MiB")
+                        output.write(buffer, 0, count)
+                    }
+                    output.toByteArray()
+                } ?: throw IOException("Cannot open backup file")
+                val payload = EncryptedBackup.decrypt(bytes, passphrase)
+                payload.profiles.forEach { profile ->
+                    val parsed = Config.parse(ByteArrayInputStream(profile.configText.toByteArray(Charsets.UTF_8)))
+                    require(parsed.getPeers().isNotEmpty())
+                }
+                ProfileVault.replaceAll(this, payload.profiles, payload.activeProfileId)
+                runOnUiThread {
+                    isProfileEditInProgress = false
+                    pendingConfig = null
+                    activeProfileId = payload.activeProfileId
+                    restoreSavedConfiguration()
+                    refreshActions()
+                    refreshCountryTabIfVisible()
+                    refreshSecurityTab()
+                    Toast.makeText(this, "تمت استعادة " + payload.profiles.size + " ملفات بعد التحقق منها.", Toast.LENGTH_LONG).show()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    isProfileEditInProgress = false
+                    refreshActions()
+                    Toast.makeText(this, "فشلت الاستعادة؛ لم تُستبدل الملفات: " + (error.message ?: "خطأ"), Toast.LENGTH_LONG).show()
+                }
+            } finally {
+                passphrase.fill('\u0000')
+            }
+        }
     }
 
     private fun makeText(value: String, size: Int, color: Int, bold: Boolean): TextView {
@@ -1921,7 +3344,7 @@ class MainActivity : Activity() {
         }
 
         fun resumeAnimation() {
-            if (!animator.isStarted) animator.start()
+            if (isAttachedToWindow && !animator.isStarted) animator.start()
         }
 
         override fun onAttachedToWindow() {
@@ -1945,7 +3368,7 @@ class MainActivity : Activity() {
 
             val centerX = 60f
             val centerY = 59f
-            val accent = if (connected) 0xFF55DBFF.toInt() else 0xFF4BBFFF.toInt()
+            val accent = if (connected) 0xFF79E5E5.toInt() else 0xFF5ACBDA.toInt()
 
             for (index in 0..2) {
                 val progress = (phase + index / 3f) % 1f
@@ -1958,7 +3381,7 @@ class MainActivity : Activity() {
 
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 1.6f
-            paint.color = 0x665FBEEB
+            paint.color = 0x665FC6CE
             canvas.drawCircle(centerX, centerY, 54f, paint)
 
             val shield = Path().apply {
@@ -1979,7 +3402,7 @@ class MainActivity : Activity() {
                 null,
                 Shader.TileMode.CLAMP
             )
-            paint.setShadowLayer(13f, 0f, 4f, 0x6645BFFF)
+            paint.setShadowLayer(13f, 0f, 4f, 0x6645C5CE)
             canvas.drawPath(shield, paint)
             paint.clearShadowLayer()
             paint.shader = null
@@ -1997,7 +3420,7 @@ class MainActivity : Activity() {
 
             paint.shader = LinearGradient(
                 35f, 20f, 85f, 92f,
-                intArrayOf(0xFF1E689A.toInt(), 0xFF0D3559.toInt(), 0xFF071B31.toInt()),
+                intArrayOf(0xFF286E7B.toInt(), 0xFF123C4B.toInt(), 0xFF0A202C.toInt()),
                 null,
                 Shader.TileMode.CLAMP
             )
@@ -2006,15 +3429,15 @@ class MainActivity : Activity() {
 
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 1.35f
-            paint.color = if (connected) 0xFF85E9FF.toInt() else 0xFF72CFFF.toInt()
+            paint.color = if (connected) 0xFF8CE4E7.toInt() else 0xFF71D5DF.toInt()
             canvas.drawPath(inner, paint)
 
             paint.style = Paint.Style.FILL
             paint.textAlign = Paint.Align.CENTER
             paint.typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
             paint.textSize = 42f
-            paint.color = 0xFFE9F5FF.toInt()
-            paint.setShadowLayer(5f, 0f, 2f, 0xAA50C9FF.toInt())
+            paint.color = 0xFFF0F7F9.toInt()
+            paint.setShadowLayer(5f, 0f, 2f, 0xAA50C5CE.toInt())
             canvas.drawText("M", centerX, 73f, paint)
             paint.clearShadowLayer()
 

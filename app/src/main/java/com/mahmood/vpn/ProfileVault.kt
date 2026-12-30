@@ -84,6 +84,29 @@ internal object ProfileVault {
         return additions
     }
 
+    /**
+     * Replaces the complete vault only after the caller has fully authenticated and
+     * validated every imported profile. The encrypted envelope and active-profile
+     * identifier are committed together in one SharedPreferences transaction.
+     */
+    @Synchronized
+    @Throws(Exception::class)
+    fun replaceAll(context: Context, profiles: List<Profile>, activeId: String?) {
+        if (profiles.size > MAX_PROFILES) throw IOException("Maximum of 20 profiles reached")
+        val ids = HashSet<String>()
+        profiles.forEach { profile ->
+            if (profile.id.isBlank() || !ids.add(profile.id) || profile.name.isBlank() ||
+                profile.name.length > 40 || profile.configText.isBlank() ||
+                profile.configText.toByteArray(Charsets.UTF_8).size > MAX_PROFILE_BYTES) {
+                throw IOException("Invalid imported profile")
+            }
+        }
+        val total = profiles.sumOf { it.configText.toByteArray(Charsets.UTF_8).size }
+        if (total > MAX_TOTAL_BYTES) throw IOException("Profile vault exceeds 2 MiB")
+        val selected = activeId?.takeIf { id -> profiles.any { it.id == id } } ?: profiles.firstOrNull()?.id
+        writeAll(context, profiles, selected, updateActiveId = true)
+    }
+
     @Synchronized
     @Throws(Exception::class)
     fun setActive(context: Context, id: String) {
@@ -149,7 +172,12 @@ internal object ProfileVault {
 
     @Synchronized
     @Throws(Exception::class)
-    private fun writeAll(context: Context, profiles: List<Profile>) {
+    private fun writeAll(
+        context: Context,
+        profiles: List<Profile>,
+        activeId: String? = null,
+        updateActiveId: Boolean = false
+    ) {
         if (profiles.size > MAX_PROFILES) throw IOException("Maximum of 20 profiles reached")
         val array = JSONArray()
         var totalBytes = 0
@@ -165,11 +193,12 @@ internal object ProfileVault {
         cipher.updateAAD(aad)
         val encrypted = cipher.doFinal(plain)
         val iv = cipher.iv ?: throw IOException("Missing GCM nonce")
-        val committed = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        val editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putInt("version", 1)
             .putString("iv", Base64.encodeToString(iv, Base64.NO_WRAP))
             .putString("ciphertext", Base64.encodeToString(encrypted, Base64.NO_WRAP))
-            .commit()
+        if (updateActiveId) editor.putString("active_profile_id", activeId)
+        val committed = editor.commit()
         if (!committed) throw IOException("Unable to persist encrypted profile vault")
     }
 
