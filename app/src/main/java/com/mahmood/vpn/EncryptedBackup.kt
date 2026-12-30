@@ -40,10 +40,16 @@ internal object EncryptedBackup {
         val salt = ByteArray(SALT_BYTES).also(random::nextBytes)
         val nonce = ByteArray(NONCE_BYTES).also(random::nextBytes)
         val key = deriveKey(passphrase, salt)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, nonce))
-        cipher.updateAAD(MAGIC)
-        val output = MAGIC + salt + nonce + cipher.doFinal(plain)
+        val ciphertext = try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, nonce))
+            cipher.updateAAD(MAGIC)
+            cipher.doFinal(plain)
+        } finally {
+            key.fill(0)
+            plain.fill(0)
+        }
+        val output = MAGIC + salt + nonce + ciphertext
         if (output.size > MAX_BACKUP_BYTES) throw IOException("Encrypted backup exceeds size limit")
         return output
     }
@@ -58,26 +64,35 @@ internal object EncryptedBackup {
         val salt = envelope.copyOfRange(offset, offset + SALT_BYTES); offset += SALT_BYTES
         val nonce = envelope.copyOfRange(offset, offset + NONCE_BYTES); offset += NONCE_BYTES
         val ciphertext = envelope.copyOfRange(offset, envelope.size)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(deriveKey(passphrase, salt), "AES"), GCMParameterSpec(TAG_BITS, nonce))
-        cipher.updateAAD(MAGIC)
-        val plain = try { cipher.doFinal(ciphertext) } catch (_: Exception) {
+        val key = deriveKey(passphrase, salt)
+        val plain = try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, nonce))
+            cipher.updateAAD(MAGIC)
+            cipher.doFinal(ciphertext)
+        } catch (_: Exception) {
             throw IOException("Wrong passphrase or damaged backup")
+        } finally {
+            key.fill(0)
         }
-        if (plain.size > MAX_TOTAL_BYTES + 64 * 1024) throw IOException("Backup payload exceeds size limit")
-        val root = JSONObject(plain.toString(Charsets.UTF_8))
-        if (root.optInt("format", -1) != 1) throw IOException("Unsupported backup version")
-        val array = root.getJSONArray("profiles")
-        if (array.length() > MAX_PROFILES) throw IOException("Backup contains too many profiles")
-        val profiles = ArrayList<ProfileVault.Profile>(array.length())
-        for (i in 0 until array.length()) {
-            val item = array.getJSONObject(i)
-            profiles.add(ProfileVault.Profile(item.getString("id"), item.getString("name"), item.getString("config")))
+        try {
+            if (plain.size > MAX_TOTAL_BYTES + 64 * 1024) throw IOException("Backup payload exceeds size limit")
+            val root = JSONObject(plain.toString(Charsets.UTF_8))
+            if (root.optInt("format", -1) != 1) throw IOException("Unsupported backup version")
+            val array = root.getJSONArray("profiles")
+            if (array.length() > MAX_PROFILES) throw IOException("Backup contains too many profiles")
+            val profiles = ArrayList<ProfileVault.Profile>(array.length())
+            for (i in 0 until array.length()) {
+                val item = array.getJSONObject(i)
+                profiles.add(ProfileVault.Profile(item.getString("id"), item.getString("name"), item.getString("config")))
+            }
+            validateProfiles(profiles)
+            val active = if (root.isNull("activeProfileId")) null else root.getString("activeProfileId")
+            if (active != null && profiles.none { it.id == active }) throw IOException("Backup active profile reference is invalid")
+            return Payload(profiles, active ?: profiles.firstOrNull()?.id)
+        } finally {
+            plain.fill(0)
         }
-        validateProfiles(profiles)
-        val active = if (root.isNull("activeProfileId")) null else root.getString("activeProfileId")
-        if (active != null && profiles.none { it.id == active }) throw IOException("Backup active profile reference is invalid")
-        return Payload(profiles, active ?: profiles.firstOrNull()?.id)
     }
 
     private fun validateProfiles(profiles: List<ProfileVault.Profile>) {
