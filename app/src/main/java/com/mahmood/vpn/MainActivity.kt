@@ -153,6 +153,7 @@ class MainActivity : Activity() {
     private var pendingConfig: Config? = null
     private var activeProfileId: String? = null
     private var pendingImportName: String? = null
+    private var pendingCountryQrLocation: ProtonLocation? = null
     private var isStarting = false
     private var isDisconnecting = false
     private var isUp = false
@@ -346,7 +347,7 @@ class MainActivity : Activity() {
         page.addView(buildNetworkDiagnostics(), matchWrap().apply { topMargin = dp(10) })
         page.addView(buildTrustNotice(), matchWrap().apply { topMargin = dp(17) })
 
-        page.addView(makeText("AL-AARAG SYSTEMS   •   MAHMOOD VPN   •   0.7.2", 9, 0xFF536B82.toInt(), true).apply {
+        page.addView(makeText("AL-AARAG SYSTEMS   •   MAHMOOD VPN   •   0.7.3", 9, 0xFF536B82.toInt(), true).apply {
             gravity = Gravity.CENTER
             letterSpacing = .08f
             setPadding(0, dp(24), 0, 0)
@@ -977,29 +978,7 @@ class MainActivity : Activity() {
                     .setNegativeButton("إلغاء", null)
                     .show()
             }
-            else -> {
-                AlertDialog.Builder(this)
-                    .setTitle("${location.flag} ${location.arabicName}")
-                    .setMessage(
-                        "لا يوجد ملف اتصال محفوظ مصنّف لهذه الدولة. استورد ملف WireGuard من حساب Proton أولاً. " +
-                            "اسم الدولة تصنيف للملف فقط؛ لا يثبت موقع الخادم. تحقّق من Endpoint وعنوان IP بعد الاتصال."
-                    )
-                    .setPositiveButton("استيراد ملف لهذه الدولة") { _, _ ->
-                        if (allowProfileImport()) {
-                            pendingImportName = location.arabicName
-                            chooseConfig()
-                        }
-                    }
-                    .setNeutralButton("فتح بوابة Proton") { _, _ ->
-                        try {
-                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://account.protonvpn.com")))
-                        } catch (_: Exception) {
-                            Toast.makeText(this, "تعذّر فتح بوابة Proton", Toast.LENGTH_LONG).show()
-                        }
-                    }
-                    .setNegativeButton("إلغاء", null)
-                    .show()
-            }
+            else -> chooseCountryQrImage(location)
         }
     }
 
@@ -1028,7 +1007,7 @@ class MainActivity : Activity() {
                 val matching = savedProfiles?.let { profilesForLocation(location, it) }
                 val status = when {
                     matching == null -> "تعذّرت قراءة الملفات"
-                    matching.isEmpty() -> "إضافة ملف"
+                    matching.isEmpty() -> "إضافة صورة QR"
                     matching.size == 1 -> "ملف محفوظ"
                     else -> "${matching.size} ملفات محفوظة"
                 }
@@ -1063,8 +1042,8 @@ class MainActivity : Activity() {
         }
         card.addView(
             makeText(
-                "اضغط على دولة لاختيار ملفها المحفوظ. إذا لم يكن لها ملف، يمكنك استيراده من Proton. " +
-                    "Proton Free يتحكم بتعيين الخادم وقد لا يتيح اختيار كل دولة يدوياً؛ اسم الملف لا يضمن موقع الخروج.",
+                "اضغط على الدولة غير المضافة واختر صورة QR من Proton من الاستديو. تُقرأ الصورة محلياً ويُحفظ إعداد WireGuard مشفّراً؛ لا تُرفع الصورة أو المفاتيح لأي خادم. " +
+                    "توفّر إعداد لكل دولة يعتمد على ما يسمح به حساب Proton Free، واسم الدولة لا يثبت موقع الخروج.",
                 10, 0xFFFFC77A.toInt(), false
             ).apply { setPadding(0, dp(12), 0, dp(10)) },
             matchWrap()
@@ -1478,6 +1457,82 @@ class MainActivity : Activity() {
     }
 
     private val pickQrImage = 4106
+    private val pickCountryQrImage = 4107
+
+    /**
+     * First-time setup for a Proton location. The selected QR image is decoded locally
+     * and is never retained by the application.
+     */
+    private fun chooseCountryQrImage(location: ProtonLocation) {
+        if (!allowProfileImport()) return
+        pendingCountryQrLocation = location
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            startActivityForResult(intent, pickCountryQrImage)
+        } catch (_: Exception) {
+            pendingCountryQrLocation = null
+            Toast.makeText(this, "تعذّر فتح الاستديو لاختيار صورة QR", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun parseAndSaveCountryQrImage(uri: Uri, location: ProtonLocation) {
+        if (!allowProfileImport()) {
+            pendingCountryQrLocation = null
+            return
+        }
+        configState.text = "جارٍ قراءة QR الخاص بـ ${location.arabicName} محلياً…"
+        configState.setTextColor(muted)
+        executor.execute {
+            try {
+                val qrText = decodeQrImage(uri)
+                val parsed = parseWireGuardQrText(qrText)
+                val serialized = parsed.toWgQuickString()
+                require(Config.parse(ByteArrayInputStream(serialized.toByteArray(Charsets.UTF_8)))
+                    .getPeers().isNotEmpty())
+                runOnUiThread {
+                    try {
+                        if (!allowProfileImport()) {
+                            pendingCountryQrLocation = null
+                            return@runOnUiThread
+                        }
+                        // Persist only validated WireGuard text. Never store the QR image.
+                        val saved = ProfileVault.save(this, location.englishName, serialized)
+                        val persisted = ProfileVault.list(this).firstOrNull { it.id == saved.id }
+                            ?: throw IOException("Encrypted profile verification failed")
+                        val verified = Config.parse(
+                            ByteArrayInputStream(persisted.configText.toByteArray(Charsets.UTF_8))
+                        )
+                        require(verified.getPeers().isNotEmpty())
+                        ProfileVault.setActive(this, persisted.id)
+                        activeProfileId = persisted.id
+                        pendingConfig = verified
+                        pendingCountryQrLocation = null
+                        configState.text = "${location.englishName} • محفوظ ومشفّر"
+                        configState.setTextColor(cyan)
+                        handshakeState.text = "جاهز بعد اختيار الدولة"
+                        handshakeState.setTextColor(muted)
+                        refreshActions()
+                        refreshNetworkDiagnostics()
+                        Toast.makeText(this,
+                            "تم حفظ إعداد ${location.arabicName} مشفّراً. اضغط اتصال للبدء.",
+                            Toast.LENGTH_LONG).show()
+                    } catch (_: Exception) {
+                        pendingCountryQrLocation = null
+                        showImportFailure("تعذّر حفظ إعداد الدولة مشفّراً؛ لم نعتبره محفوظاً.")
+                    }
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    pendingCountryQrLocation = null
+                    showImportFailure(importErrorMessage(error, fromQr = true))
+                }
+            }
+        }
+    }
 
     private fun parseAndApplyConfigFile(uri: Uri) {
         configState.text = "جارٍ فحص ملف الإعداد محلياً…"
@@ -1827,6 +1882,21 @@ class MainActivity : Activity() {
 
         if (resultCode != RESULT_OK) {
             if (requestCode == pickConfig) pendingImportName = null
+            if (requestCode == pickCountryQrImage) {
+                pendingCountryQrLocation = null
+                Toast.makeText(this, "تم إلغاء اختيار صورة الدولة؛ لم يتغير أي ملف محفوظ", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        if (requestCode == pickCountryQrImage) {
+            val location = pendingCountryQrLocation
+            val uri = data?.data
+            pendingCountryQrLocation = null
+            if (location == null || uri == null) {
+                Toast.makeText(this, "لم يتم اختيار صورة QR", Toast.LENGTH_SHORT).show()
+            } else {
+                parseAndSaveCountryQrImage(uri, location)
+            }
             return
         }
         if (requestCode == pickConfig) {
