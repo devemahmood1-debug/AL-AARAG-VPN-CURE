@@ -14,27 +14,27 @@ internal class SpeedDialView(context: Context) : View(context) {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeWidth = dp(9f)
-        color = 0xFF1E3D58.toInt()
+        color = 0xFF243B48.toInt()
     }
     private val progressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeWidth = dp(9f)
-        color = 0xFF4AC7FF.toInt()
-        setShadowLayer(dp(7f), 0f, 0f, 0x884AC7FF.toInt())
+        color = 0xFF70D3E2.toInt()
+        setShadowLayer(dp(7f), 0f, 0f, 0x8870D3E2.toInt())
     }
     private val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFD3E0ED.toInt()
+        color = 0xFFE9EFF5.toInt()
         textAlign = Paint.Align.CENTER
         typeface = Typeface.create("sans-serif", Typeface.BOLD)
     }
     private val unitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF77CFF6.toInt()
+        color = 0xFF79C8D5.toInt()
         textAlign = Paint.Align.CENTER
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
     private val captionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF8199B1.toInt()
+        color = 0xFF93A2B1.toInt()
         textAlign = Paint.Align.CENTER
         typeface = Typeface.create("sans-serif", Typeface.NORMAL)
     }

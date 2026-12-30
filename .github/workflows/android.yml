@@ -2,7 +2,7 @@ name: Android APK
 
 on:
   push:
-    branches: [main, "feat/**"]
+    branches: [main, "feat/**", "fix/**"]
   pull_request:
     branches: [main, "feat/**"]
   workflow_dispatch:
@@ -45,13 +45,16 @@ jobs:
       - name: Validate speed-test Worker syntax
         run: node --check speedtest/worker.js
 
+      - name: Run JVM unit tests
+        run: gradle --no-daemon :app:testDebugUnitTest
+
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
 
       - name: Verify APK contains WireGuard engine, services, and branded app identity
         shell: bash
         run: |
-          set -euo pipefail
+          set -euxo pipefail
           APK="app/build/outputs/apk/debug/app-debug.apk"
           test -s "$APK"
           unzip -Z1 "$APK" | grep -Fq "lib/arm64-v8a/libwg-go.so"
@@ -60,11 +63,12 @@ jobs:
           grep -Fq 'com.mahmood.vpn.VpnNotificationService' /tmp/mahmood-vpn-manifest.txt
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" > /tmp/mahmood-vpn-badging.txt
           grep -Fq "application: label='MAHMOOD VPN'" /tmp/mahmood-vpn-badging.txt
-          grep -Fq "versionName='0.7.2'" /tmp/mahmood-vpn-badging.txt
+          grep -Fq "versionName='1.2.0'" /tmp/mahmood-vpn-badging.txt
+          grep -Fq "versionCode='15'" /tmp/mahmood-vpn-badging.txt
           grep -Fq 'android.permission.CAMERA' <("$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$APK")
           grep -Fq 'IntentIntegrator' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'decodeQrImage' app/src/main/java/com/mahmood/vpn/MainActivity.kt
-          grep -Fq 'welcome_screen_seen' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'welcome_screen_seen_1_0_0' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'AES/GCM/NoPadding' app/src/main/java/com/mahmood/vpn/ConfigVault.kt
           grep -Fq 'AndroidKeyStore' app/src/main/java/com/mahmood/vpn/ConfigVault.kt
           grep -Fq 'private const val MAX_PROFILES = 20' app/src/main/java/com/mahmood/vpn/ProfileVault.kt
@@ -74,15 +78,98 @@ jobs:
           grep -Fq 'buildSavedProfilesAction' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'ProfileVault.setActive' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'private fun chooseProtonLocation(location: ProtonLocation)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun chooseCountryQrImage(location: ProtonLocation)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun promptCountryConfigText(location: ProtonLocation)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun parseAndSaveCountryConfigText(rawText: String, location: ProtonLocation)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun saveCountryProfile(location: ProtonLocation, parsed: Config)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun parseAndSaveCountryQrImage(uri: Uri, location: ProtonLocation)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private val pickCountryQrImage = 4107' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'ProfileVault.save(this, location.englishName, serialized)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'private fun profilesForLocation(' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'setOnClickListener { chooseProtonLocation(location) }' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'ملف محفوظ' app/src/main/java/com/mahmood/vpn/MainActivity.kt
-          grep -Fq 'اسم الملف لا يضمن موقع الخروج' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'اسم الدولة لا يثبت موقع الخروج' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'private fun allowProfileImport(): Boolean' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           test "$(grep -Fc 'if (!allowProfileImport()) return' app/src/main/java/com/mahmood/vpn/MainActivity.kt)" -ge 4
           grep -Fq 'SpeedTestClient.run' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun buildBottomNavigation(): View' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'override fun onBackPressed()' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'HapticFeedbackConstants.KEYBOARD_TAP' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun buildLocationsPage(): View' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun buildProfilesPage(): View' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun buildDiagnosticsPage(): View' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun buildRecommendationCard(): View' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun saveBenchmarkIfEligible(' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+                    grep -Fq 'startNetworkType != finishNetworkType' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+                    grep -Fq 'NET_CAPABILITY_VALIDATED' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+                    grep -Fq 'country_${benchmark.countryCode}_${benchmark.networkType}' app/src/main/java/com/mahmood/vpn/CountryBenchmarkStore.kt
+          grep -Fq 'networkType?.let { CountryBenchmarkStore.best(this,it) }' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'manager.allNetworks' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'تم الاتصال عبر ملف' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'VpnRuntime.activeCountryName' app/src/main/java/com/mahmood/vpn/VpnNotificationService.kt
+          grep -Fq 'fun recent(context: Context, networkType: String)' app/src/main/java/com/mahmood/vpn/CountryBenchmarkStore.kt
+          grep -Fq 'private const val MAX_AGE_MS = 7L' app/src/main/java/com/mahmood/vpn/CountryBenchmarkStore.kt
+          test -s app/src/main/res/drawable/ic_nav_home.xml
+          test -s app/src/main/res/drawable/ic_nav_globe.xml
+          test -s app/src/main/res/drawable/ic_nav_profiles.xml
+          test -s app/src/main/res/drawable/ic_nav_activity.xml
+          test -s app/src/main/res/drawable/ic_nav_security.xml
+          grep -Fq 'createConfirmDeviceCredentialIntent' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'APP_LOCK_BACKGROUND_TIMEOUT_MS = 30_000L' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'Settings.ACTION_VPN_SETTINGS' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'registerDefaultNetworkCallback' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'https://api.ipify.org' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'https://api6.ipify.org' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun buildSecurityPage(): View' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun isCurrentAppExcludedFromVpn()' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun chooseSplitTunnelMode()' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'IncludedApplications' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'ExcludedApplications' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'registerDefaultNetworkCallback' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun chooseMtuPreset()' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun confirmDnsLeakTest()' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun detectProtonServerCountry(rawText: String): ProtonLocation?' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun confirmCountryProfileDestination(' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'اختلاف الدولة' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'هذا الملف يبدو مخصصاً لدولة' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'protonvpn.net' app/src/main/java/com/mahmood/vpn/CountryProfileDetector.kt
+          grep -Fq 'taggedCodes = Regex' app/src/main/java/com/mahmood/vpn/CountryProfileDetector.kt
+          grep -Fq 'return evidence.singleOrNull()' app/src/main/java/com/mahmood/vpn/CountryProfileDetector.kt
+          grep -Fq 'fun rejectsConflictingTagAndHostnameEvidence()' app/src/test/java/com/mahmood/vpn/CountryProfileDetectorTest.kt
+          grep -Fq 'fun rejectsAmbiguousMultipleCountryTags()' app/src/test/java/com/mahmood/vpn/CountryProfileDetectorTest.kt
+          grep -Fq 'MAX_RECOVERY_ATTEMPTS = 3' app/src/main/java/com/mahmood/vpn/TunnelLifecycle.kt
+          grep -Fq 'recoveryAttempts < MAX_RECOVERY_ATTEMPTS' app/src/main/java/com/mahmood/vpn/TunnelLifecycle.kt
+          grep -Fq 'hasValidatedUnderlyingNetwork' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'fun failedRecoveryAttemptsAreBoundedToThree()' app/src/test/java/com/mahmood/vpn/TunnelLifecycleTest.kt
+          grep -Fq 'fun duplicateDownEventDoesNotResetRecoveryBudget()' app/src/test/java/com/mahmood/vpn/TunnelLifecycleTest.kt
+          grep -Fq 'NetworkQualityMetrics.summarize' app/src/main/java/com/mahmood/vpn/SpeedTestClient.kt
+          grep -Fq 'ThroughputMetrics.megabitsPerSecond' app/src/main/java/com/mahmood/vpn/SpeedTestClient.kt
+          grep -Fq 'fun convertsSixMebibytesInThreeSecondsToDecimalMbps()' app/src/test/java/com/mahmood/vpn/NetworkIntelligenceTest.kt
+          grep -Fq 'fun rejectsZeroElapsedTime()' app/src/test/java/com/mahmood/vpn/NetworkIntelligenceTest.kt
+          grep -Fq 'val downloadElapsedNanos' app/src/main/java/com/mahmood/vpn/SpeedTestClient.kt
+          grep -Fq 'elapsedNanos: Long' app/src/main/java/com/mahmood/vpn/NetworkIntelligence.kt
+          grep -Fq 'SplitTunnelRouting.isApplicationRouted' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'startNetworkHandle != finishNetworkHandle' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'jitterMs = result.jitterMs' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'qualityMetricsAreValid' app/src/main/java/com/mahmood/vpn/CountryBenchmarkStore.kt
+          grep -Fq 'failedProbePercent' app/src/main/java/com/mahmood/vpn/CountryBenchmarkStore.kt
+          grep -Fq 'if (candidates.size != 1) return null' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'CountryBenchmarkRanking.best(recent(context, networkType))' app/src/main/java/com/mahmood/vpn/CountryBenchmarkStore.kt
+          grep -Fq 'isConsistentFailureRate' app/src/main/java/com/mahmood/vpn/NetworkIntelligence.kt
+          grep -Fq 'fun ranksProbeFailureBeforeJitterLatencyAndThroughput()' app/src/test/java/com/mahmood/vpn/NetworkIntelligenceTest.kt
+          grep -Fq 'fun rejectsWeakProbeSampleFromRanking()' app/src/test/java/com/mahmood/vpn/NetworkIntelligenceTest.kt
+
+          grep -Fq 'https://dnsleak.dev' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'Intent.createChooser(browserIntent' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'PBKDF2_ITERATIONS = 600_000' app/src/main/java/com/mahmood/vpn/EncryptedBackup.kt
+          grep -Fq 'AES/GCM/NoPadding' app/src/main/java/com/mahmood/vpn/EncryptedBackup.kt
+          grep -Fq 'fun replaceAll(context: Context' app/src/main/java/com/mahmood/vpn/ProfileVault.kt
+          grep -Fq 'WireGuardProfileEditor.update' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'android.intent.category.LAUNCHER' app/src/main/AndroidManifest.xml
+          grep -Fq 'EXPORT_BACKUP_REQUEST' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'RESTORE_BACKUP_REQUEST' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'MAX_WINDOW_BYTES' speedtest/worker.js
-          echo "Verified: WireGuard engine, QR import, encrypted multi-profile vault, live tunnel speed, bounded speed test service, welcome flow, and app version."
+          echo "Verified: WireGuard engine, five-tab native UI, country states, quality-aware measured recommendations, country notifications, encrypted profile vault, unit-tested Mbps conversion, and MAHMOOD VPN 1.2.0."
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

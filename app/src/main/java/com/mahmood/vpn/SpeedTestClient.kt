@@ -8,34 +8,46 @@ import java.util.Locale
 internal data class SpeedTestResult(
     val latencyMs: Double,
     val downloadMbps: Double,
-    val uploadMbps: Double
+    val uploadMbps: Double,
+    val jitterMs: Double,
+    val failedProbePercent: Double,
+    val successfulProbes: Int,
+    val totalProbes: Int
 )
 
 internal object SpeedTestClient {
     private const val BASE_URL = "https://mahmood-vpn-speedtest.deve-mahmood1.workers.dev"
     private const val DOWNLOAD_BYTES = 6 * 1024 * 1024
     private const val UPLOAD_BYTES = 2 * 1024 * 1024
-    private const val PING_COUNT = 5
+    private const val PING_COUNT = 7
 
     @Throws(IOException::class)
     fun run(): SpeedTestResult {
         val pings = ArrayList<Double>(PING_COUNT)
+        var lastProbeError: IOException? = null
         repeat(PING_COUNT) {
-            val connection = openConnection("/ping?nonce=" + System.nanoTime(), "GET")
+            val connection = openConnection("/ping?nonce=" + System.nanoTime(), "GET").apply {
+                connectTimeout = 4_000
+                readTimeout = 4_000
+            }
             val started = System.nanoTime()
             try {
                 connection.connect()
-                if (connection.responseCode != HttpURLConnection.HTTP_NO_CONTENT) {
-                    throw IOException("Ping endpoint returned HTTP ${connection.responseCode}")
+                if (connection.responseCode == HttpURLConnection.HTTP_NO_CONTENT) {
+                    pings.add((System.nanoTime() - started) / 1_000_000.0)
                 }
-                pings.add((System.nanoTime() - started) / 1_000_000.0)
+                // Non-204 responses count as failed probes; they are not called packet loss.
+            } catch (error: IOException) {
+                // A timeout, connection refusal, DNS failure, or non-204 response
+                // is a failed HTTP probe, not proof of ICMP packet loss.
+                lastProbeError = error
             } finally {
                 connection.disconnect()
             }
         }
-        // Ignore the first cold DNS/TLS sample and use the median of warm samples.
-        val warmPings = if (pings.size > 2) pings.drop(1) else pings
-        val latency = warmPings.sorted()[warmPings.size / 2]
+        if (pings.isEmpty()) throw IOException("All HTTP latency probes failed", lastProbeError)
+        val quality = NetworkQualityMetrics.summarize(pings, PING_COUNT)
+        val latency = quality.medianLatencyMs
 
         val downloadConnection = openConnection(
             "/download?bytes=$DOWNLOAD_BYTES&nonce=" + System.nanoTime(),
@@ -61,8 +73,8 @@ internal object SpeedTestClient {
         } finally {
             downloadConnection.disconnect()
         }
-        val downloadElapsed = (System.nanoTime() - downloadStarted).coerceAtLeast(1L)
-        val downloadMbps = DOWNLOAD_BYTES * 8_000.0 / downloadElapsed
+        val downloadElapsedNanos = (System.nanoTime() - downloadStarted).coerceAtLeast(1L)
+        val downloadMbps = ThroughputMetrics.megabitsPerSecond(DOWNLOAD_BYTES.toLong(), downloadElapsedNanos)
 
         val payload = ByteArray(UPLOAD_BYTES)
         var randomState = 0x13579BDF
@@ -94,10 +106,18 @@ internal object SpeedTestClient {
         } finally {
             uploadConnection.disconnect()
         }
-        val uploadElapsed = (System.nanoTime() - uploadStarted).coerceAtLeast(1L)
-        val uploadMbps = UPLOAD_BYTES * 8_000.0 / uploadElapsed
+        val uploadElapsedNanos = (System.nanoTime() - uploadStarted).coerceAtLeast(1L)
+        val uploadMbps = ThroughputMetrics.megabitsPerSecond(UPLOAD_BYTES.toLong(), uploadElapsedNanos)
 
-        return SpeedTestResult(latency, downloadMbps, uploadMbps)
+        return SpeedTestResult(
+            latencyMs = latency,
+            downloadMbps = downloadMbps,
+            uploadMbps = uploadMbps,
+            jitterMs = quality.jitterMs,
+            failedProbePercent = quality.failedProbePercent,
+            successfulProbes = quality.successfulProbes,
+            totalProbes = quality.totalProbes
+        )
     }
 
     private fun openConnection(path: String, method: String): HttpURLConnection {
@@ -109,7 +129,7 @@ internal object SpeedTestClient {
             instanceFollowRedirects = false
             setRequestProperty("Cache-Control", "no-store")
             setRequestProperty("Accept-Encoding", "identity")
-            setRequestProperty("User-Agent", "MAHMOOD-VPN-Android/0.6.0")
+            setRequestProperty("User-Agent", "MAHMOOD-VPN-Android/1.2.0")
         }
     }
 }

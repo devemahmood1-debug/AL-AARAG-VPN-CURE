@@ -50,10 +50,9 @@ internal object ProfileVault {
             if (profiles.size >= MAX_PROFILES) throw IOException("Maximum of 20 profiles reached")
             profiles.add(profile)
         }
-        writeAll(context, profiles)
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString("active_profile_id", profileId).commit()
-            .also { if (!it) throw IOException("Unable to persist active profile") }
+        if (profileId.isBlank()) throw IOException("Profile ID is empty")
+        // Commit the encrypted envelope and active-profile pointer atomically.
+        writeAll(context, profiles, profileId, updateActiveId = true)
         return profile
     }
 
@@ -76,12 +75,32 @@ internal object ProfileVault {
         val combined = existing + additions
         val total = combined.sumOf { it.configText.toByteArray(Charsets.UTF_8).size }
         if (total > MAX_TOTAL_BYTES) throw IOException("Profile vault exceeds 2 MiB")
-        writeAll(context, combined)
-        if (!context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .putString("active_profile_id", additions.first().id).commit()) {
-            throw IOException("Unable to persist active profile after batch import")
-        }
+        // Commit the encrypted envelope and selected imported profile atomically.
+        writeAll(context, combined, additions.first().id, updateActiveId = true)
         return additions
+    }
+
+    /**
+     * Replaces the complete vault only after the caller has fully authenticated and
+     * validated every imported profile. The encrypted envelope and active-profile
+     * identifier are committed together in one SharedPreferences transaction.
+     */
+    @Synchronized
+    @Throws(Exception::class)
+    fun replaceAll(context: Context, profiles: List<Profile>, activeId: String?) {
+        if (profiles.size > MAX_PROFILES) throw IOException("Maximum of 20 profiles reached")
+        val ids = HashSet<String>()
+        profiles.forEach { profile ->
+            if (profile.id.isBlank() || !ids.add(profile.id) || profile.name.isBlank() ||
+                profile.name.length > 40 || profile.configText.isBlank() ||
+                profile.configText.toByteArray(Charsets.UTF_8).size > MAX_PROFILE_BYTES) {
+                throw IOException("Invalid imported profile")
+            }
+        }
+        val total = profiles.sumOf { it.configText.toByteArray(Charsets.UTF_8).size }
+        if (total > MAX_TOTAL_BYTES) throw IOException("Profile vault exceeds 2 MiB")
+        val selected = activeId?.takeIf { id -> profiles.any { it.id == id } } ?: profiles.firstOrNull()?.id
+        writeAll(context, profiles, selected, updateActiveId = true)
     }
 
     @Synchronized
@@ -102,13 +121,12 @@ internal object ProfileVault {
     @Synchronized
     @Throws(Exception::class)
     fun delete(context: Context, id: String) {
-        val profiles = readAll(context).filterNot { it.id == id }
-        writeAll(context, profiles)
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val current = readAll(context)
+        if (current.none { it.id == id }) throw IOException("Unknown profile")
+        val profiles = current.filterNot { it.id == id }
         val nextActive = profiles.firstOrNull()?.id
-        if (!prefs.edit().putString("active_profile_id", nextActive).commit()) {
-            throw IOException("Unable to persist active profile after deletion")
-        }
+        // A crash cannot leave a dangling active ID beside the newly encrypted vault.
+        writeAll(context, profiles, nextActive, updateActiveId = true)
     }
 
     @Synchronized
@@ -128,29 +146,41 @@ internal object ProfileVault {
         cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(TAG_BITS, iv))
         cipher.updateAAD(aad)
         val plain = cipher.doFinal(ciphertext)
-        if (plain.size > MAX_TOTAL_BYTES) throw IOException("Profile vault exceeds size limit")
-        val array = JSONArray(plain.toString(Charsets.UTF_8))
-        if (array.length() > MAX_PROFILES) throw IOException("Profile count exceeds limit")
-        val seen = HashSet<String>()
-        val result = ArrayList<Profile>(array.length())
-        for (i in 0 until array.length()) {
-            val item = array.getJSONObject(i)
-            val id = item.getString("id")
-            val name = item.getString("name")
-            val config = item.getString("config")
-            if (id.isBlank() || !seen.add(id) || name.isBlank() ||
-                config.isBlank() || config.toByteArray(Charsets.UTF_8).size > MAX_PROFILE_BYTES) {
-                throw IOException("Invalid stored profile")
+        try {
+            if (plain.size > MAX_TOTAL_BYTES) throw IOException("Profile vault exceeds size limit")
+            val array = JSONArray(plain.toString(Charsets.UTF_8))
+            if (array.length() > MAX_PROFILES) throw IOException("Profile count exceeds limit")
+            val seen = HashSet<String>()
+            val result = ArrayList<Profile>(array.length())
+            for (i in 0 until array.length()) {
+                val item = array.getJSONObject(i)
+                val id = item.getString("id")
+                val name = item.getString("name")
+                val config = item.getString("config")
+                if (id.isBlank() || !seen.add(id) || name.isBlank() ||
+                    config.isBlank() || config.toByteArray(Charsets.UTF_8).size > MAX_PROFILE_BYTES) {
+                    throw IOException("Invalid stored profile")
+                }
+                result.add(Profile(id, name.take(40), config))
             }
-            result.add(Profile(id, name.take(40), config))
+            return result
+        } finally {
+            plain.fill(0)
         }
-        return result
     }
 
     @Synchronized
     @Throws(Exception::class)
-    private fun writeAll(context: Context, profiles: List<Profile>) {
+    private fun writeAll(
+        context: Context,
+        profiles: List<Profile>,
+        activeId: String? = null,
+        updateActiveId: Boolean = false
+    ) {
         if (profiles.size > MAX_PROFILES) throw IOException("Maximum of 20 profiles reached")
+        if (activeId != null && profiles.none { it.id == activeId }) {
+            throw IOException("Active profile does not exist in vault")
+        }
         val array = JSONArray()
         var totalBytes = 0
         profiles.forEach { profile ->
@@ -159,17 +189,22 @@ internal object ProfileVault {
             array.put(JSONObject().put("id", profile.id).put("name", profile.name).put("config", profile.configText))
         }
         val plain = array.toString().toByteArray(Charsets.UTF_8)
-        if (plain.size > MAX_TOTAL_BYTES) throw IOException("Profile vault exceeds 2 MiB")
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
-        cipher.updateAAD(aad)
-        val encrypted = cipher.doFinal(plain)
+        val encrypted = try {
+            if (plain.size > MAX_TOTAL_BYTES) throw IOException("Profile vault exceeds 2 MiB")
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+            cipher.updateAAD(aad)
+            cipher.doFinal(plain)
+        } finally {
+            plain.fill(0)
+        }
         val iv = cipher.iv ?: throw IOException("Missing GCM nonce")
-        val committed = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        val editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putInt("version", 1)
             .putString("iv", Base64.encodeToString(iv, Base64.NO_WRAP))
             .putString("ciphertext", Base64.encodeToString(encrypted, Base64.NO_WRAP))
-            .commit()
+        if (updateActiveId) editor.putString("active_profile_id", activeId)
+        val committed = editor.commit()
         if (!committed) throw IOException("Unable to persist encrypted profile vault")
     }
 
