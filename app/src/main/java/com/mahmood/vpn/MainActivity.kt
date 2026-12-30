@@ -151,6 +151,7 @@ class MainActivity : Activity() {
 
     private var pendingConfig: Config? = null
     private var activeProfileId: String? = null
+    private var pendingImportName: String? = null
     private var isStarting = false
     private var isDisconnecting = false
     private var isUp = false
@@ -933,10 +934,24 @@ class MainActivity : Activity() {
                     gravity = Gravity.CENTER_VERTICAL
                     background = rounded(0xFF10263C.toInt(), 12, 0xFF203F5A.toInt())
                     setPadding(dp(9), dp(10), dp(9), dp(10))
+                    isClickable = true
+                    isFocusable = true
                     addView(makeText(location.first, 17, silver, true))
-                    addView(makeText(location.second, 11, silver, true).apply {
+                    val labels = LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.VERTICAL
                         setPadding(dp(7), 0, 0, 0)
-                    })
+                        addView(makeText(location.second, 11, silver, true))
+                        addView(makeText("إضافة ملف", 8, cyan, false).apply {
+                            setPadding(0, dp(2), 0, 0)
+                        })
+                    }
+                    addView(labels)
+                    setOnClickListener {
+                        if (allowProfileImport()) {
+                            pendingImportName = location.second
+                            chooseConfig()
+                        }
+                    }
                 }
                 row.addView(item, LinearLayout.LayoutParams(0, dp(43), 1f))
                 if (index == 0) row.addView(View(this), LinearLayout.LayoutParams(dp(7), 1))
@@ -945,7 +960,7 @@ class MainActivity : Activity() {
         }
         card.addView(
             makeText(
-                "هذه مواقع خطة Proton Free وليست خوادم مضمونة للاختيار اليدوي. Proton قد يعيّن خادماً عشوائياً ويطبق مهلة عند تغيير الخادم. التطبيق لا ينشئ اتصالاً لدولة بمجرد الضغط عليها؛ الاتصال الفعلي يتطلب ملف WireGuard صالحاً من حسابك.",
+                "اضغط على الدولة لإضافة ملف WireGuard محفوظ لها. يجب أن تنشئ الملف بنفسك من حساب Proton وتتحقق من موقع الخادم؛ الضغط على الدولة لا ينشئ خادماً ولا يفرض موقع خروج. Proton Free يطبق قيود اختيار وتبديل الخوادم، وقد يختار الموقع التالي عشوائياً.",
                 10, 0xFFFFC77A.toInt(), false
             ).apply { setPadding(0, dp(12), 0, dp(10)) },
             matchWrap()
@@ -1373,7 +1388,10 @@ class MainActivity : Activity() {
                 } else {
                     "الملف لا يحتوي إعداد WireGuard صالحاً"
                 }
-                runOnUiThread { showImportFailure(message) }
+                runOnUiThread {
+                    pendingImportName = null
+                    showImportFailure(message)
+                }
             }
         }
     }
@@ -1492,7 +1510,7 @@ class MainActivity : Activity() {
         val input = EditText(this).apply {
             setSingleLine(true)
             hint = "اسم الدولة أو الخادم"
-            setText("اتصال جديد")
+            setText(pendingImportName ?: "اتصال جديد")
             setSelection(text.length)
             setPadding(dp(14), dp(10), dp(14), dp(10))
         }
@@ -1506,6 +1524,7 @@ class MainActivity : Activity() {
                     val saved = ProfileVault.save(this, name, parsed.toWgQuickString())
                     check(ProfileVault.list(this).any { it.id == saved.id })
                     activeProfileId = saved.id
+                    pendingImportName = null
                     pendingConfig = parsed
                     // Remove the old single-profile copy only after the new encrypted
                     // record has been written and successfully decrypted.
@@ -1518,10 +1537,11 @@ class MainActivity : Activity() {
                     refreshNetworkDiagnostics()
                     Toast.makeText(this, status + " • تم حفظ الملف بأمان", Toast.LENGTH_LONG).show()
                 } catch (_: Exception) {
+                    pendingImportName = null
                     Toast.makeText(this, "فشل الحفظ المشفّر؛ بقيت ملفاتك السابقة دون تغيير", Toast.LENGTH_LONG).show()
                 }
             }
-            .setNegativeButton("إلغاء", null)
+            .setNegativeButton("إلغاء") { _, _ -> pendingImportName = null }
             .show()
     }
 
@@ -1641,8 +1661,14 @@ class MainActivity : Activity() {
             return
         }
 
-        if (resultCode != RESULT_OK) return
-        val uri = data?.data ?: return
+        if (resultCode != RESULT_OK) {
+            if (requestCode == pickConfig) pendingImportName = null
+            return
+        }
+        val uri = data?.data ?: run {
+            if (requestCode == pickConfig) pendingImportName = null
+            return
+        }
         when (requestCode) {
             pickConfig -> parseAndApplyConfigFile(uri)
             pickQrImage -> parseAndApplyQrImage(uri)
