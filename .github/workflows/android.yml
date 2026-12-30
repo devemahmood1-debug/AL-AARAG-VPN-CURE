@@ -51,7 +51,7 @@ jobs:
       - name: Verify APK contains WireGuard engine, services, and branded app identity
         shell: bash
         run: |
-          set -euo pipefail
+          set -euxo pipefail
           APK="app/build/outputs/apk/debug/app-debug.apk"
           test -s "$APK"
           unzip -Z1 "$APK" | grep -Fq "lib/arm64-v8a/libwg-go.so"
@@ -60,7 +60,7 @@ jobs:
           grep -Fq 'com.mahmood.vpn.VpnNotificationService' /tmp/mahmood-vpn-manifest.txt
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" > /tmp/mahmood-vpn-badging.txt
           grep -Fq "application: label='MAHMOOD VPN'" /tmp/mahmood-vpn-badging.txt
-          grep -Fq "versionName='0.7.2'" /tmp/mahmood-vpn-badging.txt
+          grep -Fq "versionName='0.7.3'" /tmp/mahmood-vpn-badging.txt
           grep -Fq 'android.permission.CAMERA' <("$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$APK")
           grep -Fq 'IntentIntegrator' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'decodeQrImage' app/src/main/java/com/mahmood/vpn/MainActivity.kt
@@ -74,10 +74,17 @@ jobs:
           grep -Fq 'buildSavedProfilesAction' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'ProfileVault.setActive' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'private fun chooseProtonLocation(location: ProtonLocation)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun chooseCountryQrImage(location: ProtonLocation)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun promptCountryConfigText(location: ProtonLocation)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun parseAndSaveCountryConfigText(rawText: String, location: ProtonLocation)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun saveCountryProfile(location: ProtonLocation, parsed: Config)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun parseAndSaveCountryQrImage(uri: Uri, location: ProtonLocation)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private val pickCountryQrImage = 4107' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'ProfileVault.save(this, location.englishName, serialized)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'private fun profilesForLocation(' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'setOnClickListener { chooseProtonLocation(location) }' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'ملف محفوظ' app/src/main/java/com/mahmood/vpn/MainActivity.kt
-          grep -Fq 'اسم الملف لا يضمن موقع الخروج' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'اسم الدولة لا يثبت موقع الخروج' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'private fun allowProfileImport(): Boolean' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           test "$(grep -Fc 'if (!allowProfileImport()) return' app/src/main/java/com/mahmood/vpn/MainActivity.kt)" -ge 4
           grep -Fq 'SpeedTestClient.run' app/src/main/java/com/mahmood/vpn/MainActivity.kt
