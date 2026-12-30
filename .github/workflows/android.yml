@@ -63,8 +63,8 @@ jobs:
           grep -Fq 'com.mahmood.vpn.VpnNotificationService' /tmp/mahmood-vpn-manifest.txt
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" > /tmp/mahmood-vpn-badging.txt
           grep -Fq "application: label='MAHMOOD VPN'" /tmp/mahmood-vpn-badging.txt
-          grep -Fq "versionName='1.1.0'" /tmp/mahmood-vpn-badging.txt
-          grep -Fq "versionCode='13'" /tmp/mahmood-vpn-badging.txt
+          grep -Fq "versionName='1.1.1'" /tmp/mahmood-vpn-badging.txt
+          grep -Fq "versionCode='14'" /tmp/mahmood-vpn-badging.txt
           grep -Fq 'android.permission.CAMERA' <("$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$APK")
           grep -Fq 'IntentIntegrator' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'decodeQrImage' app/src/main/java/com/mahmood/vpn/MainActivity.kt
@@ -137,6 +137,11 @@ jobs:
           grep -Fq 'return evidence.singleOrNull()' app/src/main/java/com/mahmood/vpn/CountryProfileDetector.kt
           grep -Fq 'fun rejectsConflictingTagAndHostnameEvidence()' app/src/test/java/com/mahmood/vpn/CountryProfileDetectorTest.kt
           grep -Fq 'fun rejectsAmbiguousMultipleCountryTags()' app/src/test/java/com/mahmood/vpn/CountryProfileDetectorTest.kt
+          grep -Fq 'MAX_RECOVERY_ATTEMPTS = 3' app/src/main/java/com/mahmood/vpn/TunnelLifecycle.kt
+          grep -Fq 'recoveryAttempts < MAX_RECOVERY_ATTEMPTS' app/src/main/java/com/mahmood/vpn/TunnelLifecycle.kt
+          grep -Fq 'hasValidatedUnderlyingNetwork' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'fun failedRecoveryAttemptsAreBoundedToThree()' app/src/test/java/com/mahmood/vpn/TunnelLifecycleTest.kt
+          grep -Fq 'fun duplicateDownEventDoesNotResetRecoveryBudget()' app/src/test/java/com/mahmood/vpn/TunnelLifecycleTest.kt
 
           grep -Fq 'https://dnsleak.dev' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'Intent.createChooser(browserIntent' app/src/main/java/com/mahmood/vpn/MainActivity.kt
