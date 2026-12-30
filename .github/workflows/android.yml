@@ -125,6 +125,12 @@ jobs:
           grep -Fq 'registerDefaultNetworkCallback' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'private fun chooseMtuPreset()' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'private fun confirmDnsLeakTest()' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun detectProtonServerCountry(rawText: String): ProtonLocation?' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun confirmCountryProfileDestination(' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'اختلاف الدولة' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'هذا الملف يبدو مخصصاً لدولة' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'protonvpn.net' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'serverTag.find(rawText)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'https://dnsleak.dev' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'Intent.createChooser(browserIntent' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'PBKDF2_ITERATIONS = 600_000' app/src/main/java/com/mahmood/vpn/EncryptedBackup.kt
