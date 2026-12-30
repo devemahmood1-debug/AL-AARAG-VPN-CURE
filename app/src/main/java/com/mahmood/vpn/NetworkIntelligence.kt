@@ -108,11 +108,11 @@ internal object CountryBenchmarkRanking {
 }
 
 
-/** Converts transferred bytes over elapsed milliseconds to decimal megabits/second. */
+/** Converts transferred bytes over elapsed nanoseconds to decimal megabits/second. */
 internal object ThroughputMetrics {
-    fun megabitsPerSecond(byteCount: Long, elapsedMillis: Long): Double {
+    fun megabitsPerSecond(byteCount: Long, elapsedNanos: Long): Double {
         require(byteCount > 0L) { "Transferred byte count must be positive" }
-        require(elapsedMillis > 0L) { "Elapsed time must be positive" }
-        return byteCount.toDouble() * 8.0 / (elapsedMillis.toDouble() * 1_000.0)
+        require(elapsedNanos > 0L) { "Elapsed time must be positive" }
+        return byteCount.toDouble() * 8_000.0 / elapsedNanos.toDouble()
     }
 }
