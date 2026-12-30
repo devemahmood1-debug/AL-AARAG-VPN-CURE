@@ -86,9 +86,8 @@ internal object ProfileVault {
 
     /**
      * Replaces the complete vault only after the caller has fully authenticated and
-     * validated every imported profile. The encrypted envelope is committed first;
-     * active-profile metadata is then committed separately, with safe first-profile
-     * fallback if that metadata write fails.
+     * validated every imported profile. The encrypted envelope and active-profile
+     * identifier are committed together in one SharedPreferences transaction.
      */
     @Synchronized
     @Throws(Exception::class)
