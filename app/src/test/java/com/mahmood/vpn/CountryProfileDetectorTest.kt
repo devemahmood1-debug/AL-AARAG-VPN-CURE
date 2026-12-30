@@ -50,4 +50,26 @@ class CountryProfileDetectorTest {
     fun ignoresUnsupportedCountryCode() {
         assertEquals(null, CountryProfileDetector.detectCountryCode("# DE#1234\n", supported))
     }
+    @Test
+    fun rejectsConflictingCountriesAcrossMultiplePeerEndpoints() {
+        val config = """
+            [Peer]
+            Endpoint = node-nl-123.protonvpn.net:51820
+            [Peer]
+            Endpoint = node-sg-456.protonvpn.net:51820
+        """.trimIndent()
+        assertEquals(null, CountryProfileDetector.detectCountryCode(config, supported))
+    }
+
+    @Test
+    fun rejectsPartiallyRecognisedMultiplePeerEndpoints() {
+        val config = """
+            [Peer]
+            Endpoint = node-nl-123.protonvpn.net:51820
+            [Peer]
+            Endpoint = 203.0.113.10:51820
+        """.trimIndent()
+        assertEquals(null, CountryProfileDetector.detectCountryCode(config, supported))
+    }
+
 }
