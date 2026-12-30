@@ -21,12 +21,18 @@ internal object CountryProfileDetector {
             .filter { it in supported }
             .toSet()
 
-        val endpointValue = Regex(
+        val endpoints = Regex(
             "(?im)^\\s*Endpoint\\s*=\\s*([^\\s#]+)"
-        ).find(rawText)?.groupValues?.getOrNull(1)
-        val endpointCode = endpointValue?.let { detectHostnameCountry(it, supported) }
+        ).findAll(rawText).mapNotNull { it.groupValues.getOrNull(1) }.toList()
+        val endpointCodes = endpoints.mapNotNull { detectHostnameCountry(it, supported) }.toSet()
 
-        val evidence = taggedCodes + listOfNotNull(endpointCode)
+        // Multiple peers must not silently collapse to the first recognised country.
+        // If only some endpoint hosts provide country evidence, the profile is ambiguous.
+        if (endpoints.size > 1 && endpointCodes.isNotEmpty() && endpointCodes.size != endpoints.size) {
+            return null
+        }
+
+        val evidence = taggedCodes + endpointCodes
         return evidence.singleOrNull()
     }
 
