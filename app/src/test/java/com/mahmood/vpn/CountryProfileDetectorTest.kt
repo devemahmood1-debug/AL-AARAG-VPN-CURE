@@ -72,4 +72,15 @@ class CountryProfileDetectorTest {
         assertEquals(null, CountryProfileDetector.detectCountryCode(config, supported))
     }
 
+    @Test
+    fun acceptsMultiplePeerEndpointsWhenAllAgreeOnOneCountry() {
+        val config = """
+            [Peer]
+            Endpoint = node-nl-123.protonvpn.net:51820
+            [Peer]
+            Endpoint = node-nl-456.protonvpn.net:51820
+        """.trimIndent()
+        assertEquals("NL", CountryProfileDetector.detectCountryCode(config, supported))
+    }
+
 }
