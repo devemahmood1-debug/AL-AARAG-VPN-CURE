@@ -96,3 +96,94 @@ class NetworkQualityMetricsTest {
         assertNull(SplitTunnelRouting.isApplicationRouted(" ", emptySet(), emptySet()))
     }
 }
+
+
+class CountryBenchmarkRankingTest {
+    private fun sample(
+        code: String,
+        failure: Double,
+        jitter: Double,
+        latency: Double,
+        download: Double,
+        successes: Int = 7
+    ) = CountryBenchmark(
+        countryCode = code,
+        countryName = code,
+        latencyMs = latency,
+        downloadMbps = download,
+        uploadMbps = download / 2.0,
+        measuredAtMs = 1L,
+        networkType = "wifi",
+        jitterMs = jitter,
+        failedProbePercent = failure,
+        successfulProbes = successes
+    )
+
+    @Test
+    fun requiresAtLeastTwoDistinctCountries() {
+        assertNull(
+            CountryBenchmarkRanking.best(
+                listOf(
+                    sample("DE", 0.0, 1.0, 20.0, 100.0),
+                    sample("DE", 0.0, 2.0, 15.0, 120.0)
+                )
+            )
+        )
+    }
+
+    @Test
+    fun legacyRecordsDoNotEnterQualityRanking() {
+        val legacy = CountryBenchmark(
+            countryCode = "DE",
+            countryName = "Germany",
+            latencyMs = 20.0,
+            downloadMbps = 999.0,
+            uploadMbps = 500.0,
+            measuredAtMs = 1L,
+            networkType = "wifi"
+        )
+
+        assertNull(CountryBenchmarkRanking.best(listOf(legacy, sample("NL", 0.0, 1.0, 30.0, 40.0))))
+    }
+
+    @Test
+    fun ranksProbeFailureBeforeJitterLatencyAndThroughput() {
+        val lowFailure = sample("DE", 0.0, 30.0, 100.0, 10.0)
+        val lowJitter = sample("NL", 14.2857142857, 1.0, 10.0, 999.0, successes = 6)
+
+        assertEquals("DE", CountryBenchmarkRanking.best(listOf(lowJitter, lowFailure))?.countryCode)
+    }
+
+    @Test
+    fun ranksJitterBeforeLatencyAndThroughputWhenFailureTies() {
+        val lowJitter = sample("DE", 0.0, 2.0, 100.0, 10.0)
+        val fastButUnstable = sample("NL", 0.0, 8.0, 1.0, 999.0)
+
+        assertEquals("DE", CountryBenchmarkRanking.best(listOf(fastButUnstable, lowJitter))?.countryCode)
+    }
+
+    @Test
+    fun prefersFasterDownloadWhenQualityAndLatencyTie() {
+        val slower = sample("DE", 0.0, 2.0, 20.0, 40.0)
+        val faster = sample("NL", 0.0, 2.0, 20.0, 80.0)
+
+        assertEquals("NL", CountryBenchmarkRanking.best(listOf(slower, faster))?.countryCode)
+    }
+
+    @Test
+    fun rejectsWeakProbeSampleFromRanking() {
+        val weak = sample("DE", 28.5714285714, 2.0, 20.0, 100.0, successes = 5)
+            .copy(successfulProbes = 4, failedProbePercent = 42.8571428571)
+        val strong = sample("NL", 0.0, 1.0, 20.0, 100.0)
+
+        assertNull(CountryBenchmarkRanking.best(listOf(weak, strong)))
+    }
+
+    @Test
+    fun rejectsInconsistentFailurePercentage() {
+        val inconsistent = sample("DE", 20.0, 1.0, 20.0, 100.0, successes = 7)
+        val other = sample("NL", 0.0, 1.0, 20.0, 100.0)
+
+        assertNull(CountryBenchmarkRanking.best(listOf(inconsistent, other)))
+    }
+}
