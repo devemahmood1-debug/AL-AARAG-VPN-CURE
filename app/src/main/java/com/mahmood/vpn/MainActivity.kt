@@ -2762,7 +2762,7 @@ class MainActivity : Activity() {
         page.addView(makeSecurityCard("قفل التطبيق",
             if (isAppLockEnabled()) "مفعّل • تحقق عند التشغيل وبعد 30 ثانية بالخلفية" else "متوقف • فعّله لحماية فتح التطبيق",
             "تفعيل / إيقاف") { toggleAppLock() }, matchWrap().apply { topMargin = dp(16) })
-        page.addView(makeSecurityCard("إعادة الاتصال بعد تبديل الشبكة",
+        page.addView(makeSecurityCard("استعادة النفق بعد انقطاع غير متوقع",
             if (isAutoReconnectEnabled()) "مفعّلة أثناء بقاء التطبيق في الواجهة؛ تعالج الانقطاع غير المتوقع فقط" else "متوقفة",
             "تغيير") { toggleAutoReconnect() }, matchWrap().apply { topMargin = dp(9) })
         page.addView(makeSecurityCard("Always-on VPN و Lockdown",
@@ -2909,8 +2909,8 @@ class MainActivity : Activity() {
         if (enabled) registerAutoReconnectMonitor() else unregisterAutoReconnectMonitor()
         refreshSecurityTab()
         Toast.makeText(this,
-            if (enabled) "إعادة الاتصال مفعّلة عند رصد شبكة صالحة أثناء فتح التطبيق."
-            else "تم إيقاف إعادة الاتصال التلقائي.", Toast.LENGTH_LONG).show()
+            if (enabled) "تُجرّب الاستعادة بعد هبوط غير متوقع للنفق، عند عودة شبكة صالحة والتطبيق في الواجهة."
+            else "تم إيقاف الاستعادة التلقائية.", Toast.LENGTH_LONG).show()
     }
 
     private fun refreshSecurityTab() {
