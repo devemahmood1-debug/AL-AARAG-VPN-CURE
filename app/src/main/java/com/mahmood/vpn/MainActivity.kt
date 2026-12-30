@@ -2185,33 +2185,10 @@ class MainActivity : Activity() {
      * remotely or guess from the user-selected country / filename.
      */
     private fun detectProtonServerCountry(rawText: String): ProtonLocation? {
-        val serverTag = Regex(
-            "(?m)^\\s*#\\s*([A-Z]{2})(?:-[A-Z0-9]+)?#\\d+\\s*$"
-        )
-        val tagCode = serverTag.find(rawText)?.groupValues?.getOrNull(1)
-        if (!tagCode.isNullOrBlank()) {
-            return protonFreeLocations.firstOrNull { it.countryCode == tagCode }
-        }
-
-        val endpointLine = Regex(
-            "(?im)^\\s*Endpoint\\s*=\\s*([^\\s#]+)"
-        ).find(rawText)?.groupValues?.getOrNull(1) ?: return null
-        val host = endpointLine.substringBeforeLast(':', endpointLine)
-            .removePrefix("[").removeSuffix("]")
-            .trimEnd('.')
-        if (host.isBlank() || host.matches(Regex("\\d{1,3}(?:\\.\\d{1,3}){3}")) ||
-            ':' in host || !host.endsWith(".protonvpn.net", ignoreCase = true)
-        ) return null
-
-        val labels = host.lowercase().split('.')
-        val code = labels.firstOrNull { label ->
-            Regex("(?:^|[-])([a-z]{2})(?:[-]|$)").containsMatchIn(label)
-        }?.let { label ->
-            Regex("(?:^|[-])([a-z]{2})(?:[-]|$)").find(label)?.groupValues?.get(1)
-        }?.uppercase() ?: return null
+        val supportedCodes = protonFreeLocations.map { it.countryCode }.toSet()
+        val code = CountryProfileDetector.detectCountryCode(rawText, supportedCodes) ?: return null
         return protonFreeLocations.firstOrNull { it.countryCode == code }
     }
-
     private fun confirmCountryProfileDestination(
         selected: ProtonLocation,
         parsed: Config,
