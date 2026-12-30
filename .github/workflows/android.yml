@@ -166,7 +166,7 @@ jobs:
           grep -Fq 'EXPORT_BACKUP_REQUEST' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'RESTORE_BACKUP_REQUEST' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'MAX_WINDOW_BYTES' speedtest/worker.js
-          echo "Verified: WireGuard engine, four-tab native UI, country states, measured recommendations, country notifications, encrypted profile vault, speed test, and MAHMOOD VPN 1.1.0."
+          echo "Verified: WireGuard engine, five-tab native UI, country states, quality-aware measured recommendations, country notifications, encrypted profile vault, corrected Mbps speed test, and MAHMOOD VPN 1.2.0."
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
