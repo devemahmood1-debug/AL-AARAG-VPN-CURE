@@ -12,9 +12,11 @@ internal object WireGuardProfileEditor {
         mtu: Int? = null,
         updateMtu: Boolean = false
     ): String {
-        if (includedApplications != null && excludedApplications != null) {
+        if (includedApplications != null && excludedApplications != null &&
+            includedApplications.isNotEmpty() && excludedApplications.isNotEmpty()) {
             throw IOException("Included and excluded application rules are mutually exclusive")
         }
+        val updateApplications = includedApplications != null || excludedApplications != null
         val lines = configText.replace("\r\n", "\n").replace('\r', '\n').split('\n').toMutableList()
         val interfaceStart = lines.indexOfFirst { it.trim().equals("[Interface]", ignoreCase = true) }
         if (interfaceStart < 0) throw IOException("Missing [Interface] section")
@@ -24,7 +26,7 @@ internal object WireGuardProfileEditor {
         val block = lines.subList(interfaceStart + 1, nextSection).toMutableList()
         block.removeAll { line ->
             val key = line.substringBefore('=', "").trim().lowercase(Locale.ROOT)
-            key == "includedapplications" || key == "excludedapplications" ||
+            (updateApplications && (key == "includedapplications" || key == "excludedapplications")) ||
                 (updateMtu && key == "mtu")
         }
         val additions = ArrayList<String>()
