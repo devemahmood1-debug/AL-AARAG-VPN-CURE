@@ -2,6 +2,7 @@ package com.mahmood.vpn
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -27,6 +28,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.animation.ValueAnimator
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -148,6 +150,7 @@ class MainActivity : Activity() {
     private var lastStatsAtMs: Long? = null
 
     private var pendingConfig: Config? = null
+    private var activeProfileId: String? = null
     private var isStarting = false
     private var isDisconnecting = false
     private var isUp = false
@@ -333,6 +336,7 @@ class MainActivity : Activity() {
         page.addView(buildSpeedDashboard(), matchWrap().apply { topMargin = dp(18) })
         page.addView(makeSectionTitle("ملف الاتصال", "PROFILE"), matchWrap().apply { topMargin = dp(23) })
         page.addView(buildConfigCard(), matchWrap().apply { topMargin = dp(10) })
+        page.addView(buildSavedProfilesAction(), matchWrap().apply { topMargin = dp(8) })
         page.addView(makeSectionTitle("مواقع Proton المجانية", "10 FREE LOCATIONS"), matchWrap().apply { topMargin = dp(18) })
         page.addView(buildProtonFreeLocationsCard(), matchWrap().apply { topMargin = dp(10) })
         page.addView(buildQrActions(), matchWrap().apply { topMargin = dp(9) })
@@ -825,6 +829,86 @@ class MainActivity : Activity() {
      * This is not a server selector: Proton controls free-server assignment and
      * the imported WireGuard profile remains the only source of connection data.
      */
+    private fun buildSavedProfilesAction(): View {
+        return TextView(this).apply {
+            text = "إدارة ملفات الاتصال المحفوظة"
+            textSize = 11f
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            setTextColor(cyan)
+            gravity = Gravity.CENTER
+            minimumHeight = dp(46)
+            background = rounded(0xFF10263C.toInt(), 13, 0xFF25445F.toInt())
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { showSavedProfiles() }
+        }
+    }
+
+    private fun showSavedProfiles() {
+        if (!allowProfileImport()) return
+        val profiles = try { ProfileVault.list(this) } catch (_: Exception) {
+            Toast.makeText(this, "تعذرت قراءة مخزن الملفات؛ لم تُحذف أي بيانات", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (profiles.isEmpty()) {
+            Toast.makeText(this, "لا توجد ملفات محفوظة. استورد ملف WireGuard أولاً.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val labels = profiles.map { (if (it.id == activeProfileId) "✓ " else "") + it.name }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("اختر ملف الاتصال")
+            .setItems(labels) { _, which -> activateSavedProfile(profiles[which]) }
+            .setNeutralButton("حذف ملف") { _, _ -> confirmDeleteProfile(profiles) }
+            .setNegativeButton("إغلاق", null).show()
+    }
+
+    private fun activateSavedProfile(profile: ProfileVault.Profile) {
+        if (!allowProfileImport()) return
+        try {
+            val parsed = Config.parse(ByteArrayInputStream(profile.configText.toByteArray(Charsets.UTF_8)))
+            require(parsed.getPeers().isNotEmpty())
+            ProfileVault.setActive(this, profile.id)
+            activeProfileId = profile.id
+            pendingConfig = parsed
+            configState.text = profile.name + " • محفوظ ومشفّر"
+            configState.setTextColor(cyan)
+            handshakeState.text = "جاهز بعد الاتصال"
+            handshakeState.setTextColor(muted)
+            refreshActions()
+            refreshNetworkDiagnostics()
+        } catch (_: Exception) {
+            Toast.makeText(this, "تعذّر فتح الملف المحدد؛ بقيت الملفات الأخرى محفوظة", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun confirmDeleteProfile(profiles: List<ProfileVault.Profile>) {
+        if (!allowProfileImport()) return
+        AlertDialog.Builder(this).setTitle("اختر الملف المراد حذفه")
+            .setItems(profiles.map { it.name }.toTypedArray()) { _, which ->
+                val selected = profiles[which]
+                AlertDialog.Builder(this).setTitle("حذف ملف الاتصال؟")
+                    .setMessage("سيُحذف الملف المشفّر من هذا الجهاز فقط. لا يمكن التراجع.")
+                    .setNegativeButton("إلغاء", null)
+                    .setPositiveButton("حذف") { _, _ ->
+                        try {
+                            ProfileVault.delete(this, selected.id)
+                            val remaining = ProfileVault.list(this)
+                            val activeId = ProfileVault.activeId(this)
+                            val active = remaining.firstOrNull { it.id == activeId } ?: remaining.firstOrNull()
+                            if (active == null) {
+                                activeProfileId = null
+                                pendingConfig = null
+                                configState.text = "لا يوجد ملف اتصال محفوظ"
+                                configState.setTextColor(muted)
+                            } else activateSavedProfile(active)
+                            refreshActions()
+                            Toast.makeText(this, "تم حذف ملف الاتصال", Toast.LENGTH_SHORT).show()
+                        } catch (_: Exception) {
+                            Toast.makeText(this, "تعذّر حذف الملف؛ لم نغيّر الإعداد النشط", Toast.LENGTH_LONG).show()
+                        }
+                    }.show()
+            }.setNegativeButton("إلغاء", null).show()
+    }
+
     private fun buildProtonFreeLocationsCard(): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1404,49 +1488,73 @@ class MainActivity : Activity() {
     }
 
     private fun applyImportedConfig(parsed: Config, status: String) {
-        // Defense in depth: never replace the saved/pending profile while a tunnel is
-        // starting, active, or shutting down. The live tunnel would otherwise keep
-        // using the old config while diagnostics and persistence switch to the new one.
         if (!allowProfileImport()) return
-        pendingConfig = parsed
-        val persisted = try {
-            ConfigVault.save(this, parsed.toWgQuickString())
-            true
-        } catch (_: Exception) {
-            false
+        val input = EditText(this).apply {
+            setSingleLine(true)
+            hint = "اسم الدولة أو الخادم"
+            setText("اتصال جديد")
+            setSelection(text.length)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
         }
-        configState.text = if (persisted) {
-            status + " • محفوظ ومشفّر؛ لن تحتاج لإعادة الاستيراد"
-        } else {
-            status + " • لم ينجح الحفظ المشفّر؛ متاح لهذه الجلسة فقط"
-        }
-        configState.setTextColor(if (persisted) cyan else 0xFFFFC37A.toInt())
-        handshakeState.text = "جاهز بعد الاتصال"
-        handshakeState.setTextColor(muted)
-        refreshActions()
-        refreshNetworkDiagnostics()
-        Toast.makeText(
-            this,
-            if (persisted) "تم حفظ إعداد WireGuard بأمان" else "تعذّر الحفظ الآمن؛ الإعداد متاح لهذه الجلسة فقط",
-            Toast.LENGTH_LONG
-        ).show()
+        AlertDialog.Builder(this)
+            .setTitle("احفظ ملف الاتصال")
+            .setMessage("اكتب اسماً واضحاً، مثل Netherlands أو Japan، إذا كنت تعرف موقع الخادم.")
+            .setView(input)
+            .setPositiveButton("حفظ مشفّر") { _, _ ->
+                val name = input.text.toString().trim().ifEmpty { "اتصال جديد" }
+                try {
+                    val saved = ProfileVault.save(this, name, parsed.toWgQuickString())
+                    check(ProfileVault.list(this).any { it.id == saved.id })
+                    activeProfileId = saved.id
+                    pendingConfig = parsed
+                    // Remove the old single-profile copy only after the new encrypted
+                    // record has been written and successfully decrypted.
+                    runCatching { ConfigVault.clear(this, deleteKey = true) }
+                    configState.text = saved.name + " • محفوظ ومشفّر"
+                    configState.setTextColor(cyan)
+                    handshakeState.text = "جاهز بعد الاتصال"
+                    handshakeState.setTextColor(muted)
+                    refreshActions()
+                    refreshNetworkDiagnostics()
+                    Toast.makeText(this, status + " • تم حفظ الملف بأمان", Toast.LENGTH_LONG).show()
+                } catch (_: Exception) {
+                    Toast.makeText(this, "فشل الحفظ المشفّر؛ بقيت ملفاتك السابقة دون تغيير", Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton("إلغاء", null)
+            .show()
     }
 
     private fun restoreSavedConfiguration() {
         if (pendingConfig != null) return
         try {
-            val saved = ConfigVault.load(this) ?: return
-            val parsed = Config.parse(ByteArrayInputStream(saved.toByteArray(Charsets.UTF_8)))
+            var profiles = ProfileVault.list(this)
+            if (profiles.isEmpty()) {
+                // One-time migration from the old encrypted single-profile vault.
+                val legacy = ConfigVault.load(this)
+                if (legacy != null) {
+                    val migrated = ProfileVault.save(this, "الاتصال السابق", legacy)
+                    profiles = ProfileVault.list(this)
+                    check(profiles.any { it.id == migrated.id }) { "Profile migration verification failed" }
+                    ConfigVault.clear(this, deleteKey = true)
+                }
+            }
+            if (profiles.isEmpty()) return
+            val preferredId = ProfileVault.activeId(this)
+            val selected = profiles.firstOrNull { it.id == preferredId } ?: profiles.first()
+            ProfileVault.setActive(this, selected.id)
+            activeProfileId = selected.id
+            val parsed = Config.parse(ByteArrayInputStream(selected.configText.toByteArray(Charsets.UTF_8)))
             require(parsed.getPeers().isNotEmpty())
             pendingConfig = parsed
-            configState.text = "إعداد محفوظ ومشفّر • جاهز لإعادة الاتصال"
+            configState.text = selected.name + " • محفوظ ومشفّر"
             configState.setTextColor(cyan)
             handshakeState.text = "جاهز بعد الاتصال"
             refreshActions()
         } catch (_: Exception) {
-            runCatching { ConfigVault.clear(this, deleteKey = true) }
+            // Fail closed: never erase encrypted data or its Keystore key on read errors.
             pendingConfig = null
-            configState.text = "تعذّر فتح الإعداد المحفوظ؛ استورد إعداداً جديداً"
+            configState.text = "تعذّر فتح مخزن الملفات؛ لم تُحذف البيانات"
             configState.setTextColor(danger)
         }
     }
