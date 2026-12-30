@@ -54,13 +54,20 @@ internal object CountryBenchmarkStore {
     }
 
     @Synchronized
-    fun best(context: Context, networkType: String): CountryBenchmark? {
+    fun recent(context: Context, networkType: String): List<CountryBenchmark> {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val results = prefs.all.values.mapNotNull { raw ->
+        return prefs.all.values.mapNotNull { raw ->
             val jsonText = raw as? String ?: return@mapNotNull null
             runCatching { parse(JSONObject(jsonText)) }.getOrNull()
         }.filter { isUsable(it, networkType) }
+            .sortedByDescending { it.measuredAtMs }
+    }
 
+    @Synchronized
+    fun best(context: Context, networkType: String): CountryBenchmark? {
+        val results = recent(context, networkType)
+        // Do not call one tested country a recommendation; require a comparison.
+        if (results.map { it.countryCode }.distinct().size < 2) return null
         return results.sortedWith(
             compareByDescending<CountryBenchmark> { it.downloadMbps }
                 .thenBy { it.latencyMs }
