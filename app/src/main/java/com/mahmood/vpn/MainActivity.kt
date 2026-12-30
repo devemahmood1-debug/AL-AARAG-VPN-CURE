@@ -170,6 +170,7 @@ class MainActivity : Activity() {
     private lateinit var mtuDiagnosticsState: TextView
 
     private var isSpeedTestRunning = false
+    private var speedTestStartNetworkType: String? = null
     private var lastRxBytes: Long? = null
     private var lastTxBytes: Long? = null
     private var lastStatsAtMs: Long? = null
@@ -802,6 +803,7 @@ class MainActivity : Activity() {
     private fun runSpeedTest() {
         if (isSpeedTestRunning || !::speedTestButton.isInitialized) return
         isSpeedTestRunning = true
+        speedTestStartNetworkType = currentNetworkType()
         speedTestButton.isEnabled = false
         speedTestButton.alpha = .65f
         speedTestButton.text = "جارٍ قياس الاتصال…"
@@ -818,7 +820,13 @@ class MainActivity : Activity() {
                     measuredPingState.text = String.format(Locale.US, "%.0f ms", result.latencyMs)
                     measuredDownloadState.text = String.format(Locale.US, "%.1f Mbps", result.downloadMbps)
                     measuredUploadState.text = String.format(Locale.US, "%.1f Mbps", result.uploadMbps)
-                    speedTestStatus.text = if (isUp) saveBenchmarkIfEligible(result) else "اكتمل الاختبار دون VPN؛ لم يُستخدم لترشيح الدول."
+                    val finishNetworkType = currentNetworkType()
+                    speedTestStatus.text = if (isUp) {
+                        saveBenchmarkIfEligible(result, speedTestStartNetworkType, finishNetworkType)
+                    } else {
+                        "اكتمل الاختبار دون VPN؛ لم يُستخدم لترشيح الدول."
+                    }
+                    speedTestStartNetworkType = null
                     isSpeedTestRunning = false
                     speedTestButton.isEnabled = true
                     speedTestButton.alpha = 1f
@@ -1235,13 +1243,15 @@ class MainActivity : Activity() {
         val active = manager.activeNetwork
         val activeCapabilities = active?.let { manager.getNetworkCapabilities(it) }
         val capabilities = if (activeCapabilities != null &&
-            !activeCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+            !activeCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+            activeCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
             activeCapabilities
         } else {
             manager.allNetworks.mapNotNull { manager.getNetworkCapabilities(it) }
                 .filter {
                     !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
-                        it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                        it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                 }
                 .sortedBy {
                     when {
@@ -1251,7 +1261,7 @@ class MainActivity : Activity() {
                         else -> 3
                     }
                 }.firstOrNull()
-        } ?: activeCapabilities
+        }
         return when {
             capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "wifi"
             capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "mobile"
@@ -1290,9 +1300,16 @@ class MainActivity : Activity() {
         updateHomeProfileSummary()
     }
 
-    private fun saveBenchmarkIfEligible(result: SpeedTestResult): String {
+    private fun saveBenchmarkIfEligible(
+        result: SpeedTestResult,
+        startNetworkType: String?,
+        finishNetworkType: String
+    ): String {
         if (!VpnRuntime.isUp || !isUp) {
             return "لم تُستخدم النتيجة لترشيح الدول؛ الاختبار لم يجرِ عبر نفق نشط."
+        }
+        if (startNetworkType == null || startNetworkType != finishNetworkType) {
+            return "اكتمل الاختبار، لكن تغيّر نوع الشبكة أثناء القياس؛ لم نستخدمه للتوصية."
         }
         val config = VpnRuntime.activeConfig
             ?: return "لم تُحفظ النتيجة؛ تعذّر تحديد إعداد النفق النشط."
