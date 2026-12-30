@@ -2,20 +2,23 @@
 
 Native Android WireGuard client by AL-AARAG SYSTEMS.
 
-## Build 0.3.0
+## Build 0.4.0 — premium visual refresh
 
+- Rebuilt Arabic RTL interface with a dark navy, electric-blue, and brushed-silver visual system.
+- New adaptive launcher icon: blue and silver shield with the letter M.
+- Custom animated shield artwork with restrained orbital/ripple motion; animation pauses while the Activity is not visible.
+- Dedicated connection control, local configuration import panel, peer handshake indicator, and explicit trust-boundary notice.
+- Custom monochrome shield icon for the persistent connection notification.
 - Native Kotlin Android application; minimum Android 8.0 (API 26).
-- Arabic RTL interface with animated blue/silver controls.
-- Official WireGuard Android tunnel library and its GoBackend / wireguard-go data plane.
+- Official WireGuard Android tunnel library and GoBackend / wireguard-go data plane.
 - Android VPN consent flow and the official backend's Android VpnService.
 - Local WireGuard .conf parsing with a strict 256 KiB input limit.
-- Persistent foreground session notification while the WireGuard tunnel is active.
 - Peer handshake timestamp monitoring; freshness is displayed separately from authentication.
 - GitHub Actions debug APK build and artifact upload.
 
 ## What the current implementation proves
 
-The app invokes the real WireGuard backend to create and stop an Android VPN tunnel. It is no longer a UI-only mock-up. A successful CI build proves compilation and APK packaging, not successful interoperability with a particular VPN server or correct routing on a physical device.
+The app invokes the real WireGuard backend to create and stop an Android VPN tunnel. A successful CI build proves compilation and APK packaging, not successful interoperability with a particular VPN server or correct routing on a physical device.
 
 ## Trust and security boundaries
 
