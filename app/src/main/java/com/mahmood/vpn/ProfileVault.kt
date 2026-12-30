@@ -50,10 +50,9 @@ internal object ProfileVault {
             if (profiles.size >= MAX_PROFILES) throw IOException("Maximum of 20 profiles reached")
             profiles.add(profile)
         }
-        writeAll(context, profiles)
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString("active_profile_id", profileId).commit()
-            .also { if (!it) throw IOException("Unable to persist active profile") }
+        if (profileId.isBlank()) throw IOException("Profile ID is empty")
+        // Commit the encrypted envelope and active-profile pointer atomically.
+        writeAll(context, profiles, profileId, updateActiveId = true)
         return profile
     }
 
@@ -76,11 +75,8 @@ internal object ProfileVault {
         val combined = existing + additions
         val total = combined.sumOf { it.configText.toByteArray(Charsets.UTF_8).size }
         if (total > MAX_TOTAL_BYTES) throw IOException("Profile vault exceeds 2 MiB")
-        writeAll(context, combined)
-        if (!context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .putString("active_profile_id", additions.first().id).commit()) {
-            throw IOException("Unable to persist active profile after batch import")
-        }
+        // Commit the encrypted envelope and selected imported profile atomically.
+        writeAll(context, combined, additions.first().id, updateActiveId = true)
         return additions
     }
 
@@ -125,13 +121,12 @@ internal object ProfileVault {
     @Synchronized
     @Throws(Exception::class)
     fun delete(context: Context, id: String) {
-        val profiles = readAll(context).filterNot { it.id == id }
-        writeAll(context, profiles)
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val current = readAll(context)
+        if (current.none { it.id == id }) throw IOException("Unknown profile")
+        val profiles = current.filterNot { it.id == id }
         val nextActive = profiles.firstOrNull()?.id
-        if (!prefs.edit().putString("active_profile_id", nextActive).commit()) {
-            throw IOException("Unable to persist active profile after deletion")
-        }
+        // A crash cannot leave a dangling active ID beside the newly encrypted vault.
+        writeAll(context, profiles, nextActive, updateActiveId = true)
     }
 
     @Synchronized
@@ -179,6 +174,9 @@ internal object ProfileVault {
         updateActiveId: Boolean = false
     ) {
         if (profiles.size > MAX_PROFILES) throw IOException("Maximum of 20 profiles reached")
+        if (activeId != null && profiles.none { it.id == activeId }) {
+            throw IOException("Active profile does not exist in vault")
+        }
         val array = JSONArray()
         var totalBytes = 0
         profiles.forEach { profile ->
