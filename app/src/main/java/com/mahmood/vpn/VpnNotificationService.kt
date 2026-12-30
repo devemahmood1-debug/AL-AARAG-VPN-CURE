@@ -58,10 +58,12 @@ class VpnNotificationService : Service() {
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_vpn)
             .setContentTitle(
-                VpnRuntime.activeCountryName?.let { "MAHMOOD VPN • $it" } ?: "MAHMOOD VPN"
+                (VpnRuntime.activeCountryName ?: VpnRuntime.activeProfileName)
+                    ?.let { "MAHMOOD VPN • $it" } ?: "MAHMOOD VPN"
             )
             .setContentText(
-                VpnRuntime.activeCountryName?.let { "متصل عبر ملف $it" } ?: "نفق WireGuard نشط"
+                (VpnRuntime.activeCountryName ?: VpnRuntime.activeProfileName)
+                    ?.let { "متصل عبر ملف $it" } ?: "نفق WireGuard نشط"
             )
             .setCategory(Notification.CATEGORY_SERVICE)
             .setContentIntent(pendingIntent)
