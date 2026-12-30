@@ -2,40 +2,50 @@ package com.mahmood.vpn
 
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.Locale
 
 internal data class SpeedTestResult(
     val latencyMs: Double,
     val downloadMbps: Double,
-    val uploadMbps: Double
+    val uploadMbps: Double,
+    val jitterMs: Double,
+    val failedProbePercent: Double,
+    val successfulProbes: Int,
+    val totalProbes: Int
 )
 
 internal object SpeedTestClient {
     private const val BASE_URL = "https://mahmood-vpn-speedtest.deve-mahmood1.workers.dev"
     private const val DOWNLOAD_BYTES = 6 * 1024 * 1024
     private const val UPLOAD_BYTES = 2 * 1024 * 1024
-    private const val PING_COUNT = 5
+    private const val PING_COUNT = 7
 
     @Throws(IOException::class)
     fun run(): SpeedTestResult {
         val pings = ArrayList<Double>(PING_COUNT)
         repeat(PING_COUNT) {
-            val connection = openConnection("/ping?nonce=" + System.nanoTime(), "GET")
+            val connection = openConnection("/ping?nonce=" + System.nanoTime(), "GET").apply {
+                connectTimeout = 4_000
+                readTimeout = 4_000
+            }
             val started = System.nanoTime()
             try {
                 connection.connect()
-                if (connection.responseCode != HttpURLConnection.HTTP_NO_CONTENT) {
-                    throw IOException("Ping endpoint returned HTTP ${connection.responseCode}")
+                if (connection.responseCode == HttpURLConnection.HTTP_NO_CONTENT) {
+                    pings.add((System.nanoTime() - started) / 1_000_000.0)
                 }
-                pings.add((System.nanoTime() - started) / 1_000_000.0)
+                // Non-204 responses count as failed probes; they are not called packet loss.
+            } catch (_: SocketTimeoutException) {
+                // Keep a bounded probe failure sample instead of aborting the entire test.
             } finally {
                 connection.disconnect()
             }
         }
-        // Ignore the first cold DNS/TLS sample and use the median of warm samples.
-        val warmPings = if (pings.size > 2) pings.drop(1) else pings
-        val latency = warmPings.sorted()[warmPings.size / 2]
+        if (pings.isEmpty()) throw IOException("All HTTP latency probes failed")
+        val quality = NetworkQualityMetrics.summarize(pings, PING_COUNT)
+        val latency = quality.medianLatencyMs
 
         val downloadConnection = openConnection(
             "/download?bytes=$DOWNLOAD_BYTES&nonce=" + System.nanoTime(),
@@ -97,7 +107,15 @@ internal object SpeedTestClient {
         val uploadElapsed = (System.nanoTime() - uploadStarted).coerceAtLeast(1L)
         val uploadMbps = UPLOAD_BYTES * 8_000.0 / uploadElapsed
 
-        return SpeedTestResult(latency, downloadMbps, uploadMbps)
+        return SpeedTestResult(
+            latencyMs = latency,
+            downloadMbps = downloadMbps,
+            uploadMbps = uploadMbps,
+            jitterMs = quality.jitterMs,
+            failedProbePercent = quality.failedProbePercent,
+            successfulProbes = quality.successfulProbes,
+            totalProbes = quality.totalProbes
+        )
     }
 
     private fun openConnection(path: String, method: String): HttpURLConnection {
