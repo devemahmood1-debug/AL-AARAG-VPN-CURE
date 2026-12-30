@@ -67,6 +67,8 @@ jobs:
           grep -Fq 'welcome_screen_seen' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'AES/GCM/NoPadding' app/src/main/java/com/mahmood/vpn/ConfigVault.kt
           grep -Fq 'AndroidKeyStore' app/src/main/java/com/mahmood/vpn/ConfigVault.kt
+          grep -Fq 'private fun allowProfileImport(): Boolean' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          test "$(grep -Fc 'if (!allowProfileImport()) return' app/src/main/java/com/mahmood/vpn/MainActivity.kt)" -ge 4
           grep -Fq 'SpeedTestClient.run' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'MAX_WINDOW_BYTES' speedtest/worker.js
           echo "Verified: WireGuard engine, QR import, encrypted profile persistence, live tunnel speed, bounded speed test service, welcome flow, and app version."
