@@ -2,7 +2,7 @@
 
 Native Android WireGuard client by AL-AARAG SYSTEMS.
 
-## Build 0.6.0 — encrypted profiles, network diagnostics, and speed testing
+## Build 0.7.0 — encrypted multi-profile manager, network diagnostics, and speed testing
 
 - Rebuilt Arabic RTL interface with a dark navy, electric-blue, and brushed-silver visual system.
 - New adaptive launcher icon: blue and silver shield with the letter M.
