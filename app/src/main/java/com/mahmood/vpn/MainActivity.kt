@@ -1678,8 +1678,7 @@ class MainActivity : Activity() {
                         "تذبذب ${String.format(Locale.US,"%.1f",benchmark.jitterMs!!)} ms · " +
                         "فشل HTTP ${String.format(Locale.US,"%.0f",benchmark.failedProbePercent!!)}%"
                 } else {
-                    "قياس سابق: ${String.format(Locale.US,"%.1f",benchmark.downloadMbps)} Mbps · " +
-                        "${String.format(Locale.US,"%.0f",benchmark.latencyMs)} ms"
+                    "قياس قديم غير قابل للمقارنة · أعد الاختبار"
                 }
                 addView(makeText(summary,8,muted,false)
                     .apply { setPadding(0,dp(3),0,0) },matchWrap())
