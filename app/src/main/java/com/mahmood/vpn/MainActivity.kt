@@ -2573,17 +2573,14 @@ class MainActivity : Activity() {
             isUnlockPromptActive = false
             if (resultCode == RESULT_OK) {
                 backgroundedAtMs = null
-                if (!hasEnteredApp) {
-                    buildScreen()
-                } else {
-                    VpnRuntime.stateListener = tunnelStateListener
-                    if (::tunnelState.isInitialized) {
-                        applyTunnelState(if (VpnRuntime.isUp) Tunnel.State.UP else Tunnel.State.DOWN)
-                    }
-                    if (::shieldView.isInitialized) shieldView.resumeAnimation()
-                    if (VpnRuntime.isUp && ::handshakeState.isInitialized) scheduleHandshakeCheck()
-                    registerAutoReconnectMonitor()
+                if (!hasEnteredApp) buildScreen()
+                VpnRuntime.stateListener = tunnelStateListener
+                if (::tunnelState.isInitialized) {
+                    applyTunnelState(if (VpnRuntime.isUp) Tunnel.State.UP else Tunnel.State.DOWN)
                 }
+                if (::shieldView.isInitialized) shieldView.resumeAnimation()
+                if (VpnRuntime.isUp && ::handshakeState.isInitialized) scheduleHandshakeCheck()
+                registerAutoReconnectMonitor()
             } else {
                 finish()
             }
