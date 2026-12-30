@@ -145,6 +145,10 @@ jobs:
           grep -Fq 'NetworkQualityMetrics.summarize' app/src/main/java/com/mahmood/vpn/SpeedTestClient.kt
           grep -Fq 'SplitTunnelRouting.isApplicationRouted' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'startNetworkHandle != finishNetworkHandle' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'jitterMs = result.jitterMs' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'qualityMetricsAreValid' app/src/main/java/com/mahmood/vpn/CountryBenchmarkStore.kt
+          grep -Fq 'failedProbePercent' app/src/main/java/com/mahmood/vpn/CountryBenchmarkStore.kt
+          grep -Fq 'if (candidates.size != 1) return null' app/src/main/java/com/mahmood/vpn/MainActivity.kt
 
           grep -Fq 'https://dnsleak.dev' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'Intent.createChooser(browserIntent' app/src/main/java/com/mahmood/vpn/MainActivity.kt
