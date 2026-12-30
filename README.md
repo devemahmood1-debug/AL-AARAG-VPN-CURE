@@ -19,7 +19,7 @@ Native Android WireGuard client by AL-AARAG SYSTEMS.
 - One-time Arabic welcome screen, shown on first launch and dismissed through an explicit Start action.
 - Encrypted local WireGuard profile persistence using AES-256-GCM and a non-exportable Android Keystore key; retained across disconnects and app restarts.
 - Live RX/TX throughput derived from WireGuard GoBackend peer counters, separate from active speed-test results.
-- Download/upload/latency speed test against the dedicated Cloudflare Worker endpoint, with manual initiation and bounded transfers.
+- Download/upload/latency speed test against the dedicated endpoint at https://mahmood-vpn-speedtest.deve-mahmood1.workers.dev, with manual initiation and bounded transfers.
 - Network configuration diagnostics for AllowedIPs coverage, DNS configuration, and MTU; the app does not silently rewrite server settings.
 - Peer handshake timestamp monitoring; freshness is displayed separately from authentication.
 - GitHub Actions debug APK build and artifact upload.
@@ -35,7 +35,7 @@ The app invokes the real WireGuard backend to create and stop an Android VPN tun
 - CYBER / cipher-core is not linked into this APK yet. Its current package is a platform-neutral TypeScript core; its documented WireGuard adapter is configuration-validation-only, and its native Android Keystore attestation bridge is not shipped. Do not bypass its trust gate or label an unverified tunnel as authenticated.
 - No Kill Switch, Always-On lockdown guarantee, DNS leak resistance, IPv4/IPv6 leak protection, network-handoff reliability, or physical-device interoperability has been proven.
 - Imported configuration is persisted only as AES-GCM ciphertext in app-private storage. The AES key is generated and held by Android Keystore and is not included in the repository or exported by the app.
-- Speed tests send bounded measurement payloads to the dedicated Cloudflare Worker endpoint; tests are manual and do not run automatically.
+- Speed tests send bounded measurement payloads to the dedicated Cloudflare Worker endpoint; tests are manual and do not run automatically. The endpoint caps individual transfers at 8 MiB and applies a best-effort per-IP rolling request/byte budget.
 - QR text and private keys are never sent to the QR scanner or written to app logs. Keep server configs, private keys, credentials, and signing keys out of this repository.
 - Camera access is requested only when the user explicitly starts the QR scanner. Gallery image selection uses Android's document picker.
 

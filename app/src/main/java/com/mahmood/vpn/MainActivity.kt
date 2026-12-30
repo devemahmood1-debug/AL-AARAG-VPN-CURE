@@ -514,9 +514,13 @@ class MainActivity : Activity() {
         routeDiagnosticsState = makeText("مسار النفق: بانتظار الإعداد", 11, silver, true)
         dnsDiagnosticsState = makeText("DNS: —", 10, muted, false).apply { setPadding(0, dp(9), 0, 0) }
         mtuDiagnosticsState = makeText("MTU: —", 10, muted, false).apply { setPadding(0, dp(7), 0, 0) }
+        handshakeState = makeText("حالة النظير: بانتظار البيانات", 10, muted, false).apply {
+            setPadding(0, dp(9), 0, 0)
+        }
         card.addView(routeDiagnosticsState, matchWrap())
         card.addView(dnsDiagnosticsState, matchWrap())
         card.addView(mtuDiagnosticsState, matchWrap())
+        card.addView(handshakeState, matchWrap())
         return card
     }
 
@@ -1323,9 +1327,9 @@ class MainActivity : Activity() {
             false
         }
         configState.text = if (persisted) {
-            "تم الحفظ مشفّراً على الجهاز • لن تحتاج لإعادة الاستيراد"
+            status + " • محفوظ ومشفّر؛ لن تحتاج لإعادة الاستيراد"
         } else {
-            "تم الاستيراد لهذه الجلسة فقط؛ تعذّر الحفظ المشفّر"
+            status + " • لم ينجح الحفظ المشفّر؛ متاح لهذه الجلسة فقط"
         }
         configState.setTextColor(if (persisted) cyan else 0xFFFFC37A.toInt())
         handshakeState.text = "جاهز بعد الاتصال"
@@ -1351,7 +1355,7 @@ class MainActivity : Activity() {
             handshakeState.text = "جاهز بعد الاتصال"
             refreshActions()
         } catch (_: Exception) {
-            ConfigVault.clear(this, deleteKey = true)
+            runCatching { ConfigVault.clear(this, deleteKey = true) }
             pendingConfig = null
             configState.text = "تعذّر فتح الإعداد المحفوظ؛ استورد إعداداً جديداً"
             configState.setTextColor(danger)

@@ -29,7 +29,7 @@ function permit(ip, bytes) {
 
 function readSize(url) {
   const raw = url.searchParams.get("bytes");
-  if (!raw || !/^\\d+$/.test(raw)) return null;
+  if (!raw || !/^\d+$/.test(raw)) return null;
   const bytes = Number(raw);
   if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > MAX_BYTES) return null;
   return bytes;

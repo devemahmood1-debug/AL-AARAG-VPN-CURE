@@ -18,6 +18,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Set up Node.js for Worker syntax validation
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -36,6 +41,9 @@ jobs:
 
       - name: Install Android platform
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Validate speed-test Worker syntax
+        run: node --check speedtest/worker.js
 
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
