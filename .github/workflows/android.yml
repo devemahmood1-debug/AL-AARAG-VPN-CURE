@@ -60,7 +60,7 @@ jobs:
           grep -Fq 'com.mahmood.vpn.VpnNotificationService' /tmp/mahmood-vpn-manifest.txt
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" > /tmp/mahmood-vpn-badging.txt
           grep -Fq "application: label='MAHMOOD VPN'" /tmp/mahmood-vpn-badging.txt
-          grep -Fq "versionName='0.7.2'" /tmp/mahmood-vpn-badging.txt
+          grep -Fq "versionName='0.7.3'" /tmp/mahmood-vpn-badging.txt
           grep -Fq 'android.permission.CAMERA' <("$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$APK")
           grep -Fq 'IntentIntegrator' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'decodeQrImage' app/src/main/java/com/mahmood/vpn/MainActivity.kt
@@ -74,6 +74,10 @@ jobs:
           grep -Fq 'buildSavedProfilesAction' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'ProfileVault.setActive' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'private fun chooseProtonLocation(location: ProtonLocation)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun chooseCountryQrImage(location: ProtonLocation)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun parseAndSaveCountryQrImage(uri: Uri, location: ProtonLocation)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private val pickCountryQrImage = 4107' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'ProfileVault.save(this, location.englishName, serialized)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'private fun profilesForLocation(' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'setOnClickListener { chooseProtonLocation(location) }' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'ملف محفوظ' app/src/main/java/com/mahmood/vpn/MainActivity.kt
