@@ -146,23 +146,27 @@ internal object ProfileVault {
         cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(TAG_BITS, iv))
         cipher.updateAAD(aad)
         val plain = cipher.doFinal(ciphertext)
-        if (plain.size > MAX_TOTAL_BYTES) throw IOException("Profile vault exceeds size limit")
-        val array = JSONArray(plain.toString(Charsets.UTF_8))
-        if (array.length() > MAX_PROFILES) throw IOException("Profile count exceeds limit")
-        val seen = HashSet<String>()
-        val result = ArrayList<Profile>(array.length())
-        for (i in 0 until array.length()) {
-            val item = array.getJSONObject(i)
-            val id = item.getString("id")
-            val name = item.getString("name")
-            val config = item.getString("config")
-            if (id.isBlank() || !seen.add(id) || name.isBlank() ||
-                config.isBlank() || config.toByteArray(Charsets.UTF_8).size > MAX_PROFILE_BYTES) {
-                throw IOException("Invalid stored profile")
+        try {
+            if (plain.size > MAX_TOTAL_BYTES) throw IOException("Profile vault exceeds size limit")
+            val array = JSONArray(plain.toString(Charsets.UTF_8))
+            if (array.length() > MAX_PROFILES) throw IOException("Profile count exceeds limit")
+            val seen = HashSet<String>()
+            val result = ArrayList<Profile>(array.length())
+            for (i in 0 until array.length()) {
+                val item = array.getJSONObject(i)
+                val id = item.getString("id")
+                val name = item.getString("name")
+                val config = item.getString("config")
+                if (id.isBlank() || !seen.add(id) || name.isBlank() ||
+                    config.isBlank() || config.toByteArray(Charsets.UTF_8).size > MAX_PROFILE_BYTES) {
+                    throw IOException("Invalid stored profile")
+                }
+                result.add(Profile(id, name.take(40), config))
             }
-            result.add(Profile(id, name.take(40), config))
+            return result
+        } finally {
+            plain.fill(0)
         }
-        return result
     }
 
     @Synchronized
@@ -185,11 +189,15 @@ internal object ProfileVault {
             array.put(JSONObject().put("id", profile.id).put("name", profile.name).put("config", profile.configText))
         }
         val plain = array.toString().toByteArray(Charsets.UTF_8)
-        if (plain.size > MAX_TOTAL_BYTES) throw IOException("Profile vault exceeds 2 MiB")
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
-        cipher.updateAAD(aad)
-        val encrypted = cipher.doFinal(plain)
+        val encrypted = try {
+            if (plain.size > MAX_TOTAL_BYTES) throw IOException("Profile vault exceeds 2 MiB")
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+            cipher.updateAAD(aad)
+            cipher.doFinal(plain)
+        } finally {
+            plain.fill(0)
+        }
         val iv = cipher.iv ?: throw IOException("Missing GCM nonce")
         val editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putInt("version", 1)
