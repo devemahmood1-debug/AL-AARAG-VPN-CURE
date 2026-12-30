@@ -1149,7 +1149,20 @@ class MainActivity : Activity() {
         if (VpnRuntime.isUp) handler.postDelayed(handshakePoll, 350)
     }
 
+    private fun allowProfileImport(): Boolean {
+        if (isUp || isStarting || isDisconnecting || VpnRuntime.isUp) {
+            Toast.makeText(
+                this,
+                "افصل اتصال VPN الحالي أولاً قبل استبدال ملف الاتصال",
+                Toast.LENGTH_LONG
+            ).show()
+            return false
+        }
+        return true
+    }
+
     private fun chooseConfig() {
+        if (!allowProfileImport()) return
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
@@ -1158,6 +1171,7 @@ class MainActivity : Activity() {
     }
 
     private fun startQrScan() {
+        if (!allowProfileImport()) return
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA_PERMISSION_REQUEST)
             return
@@ -1181,6 +1195,7 @@ class MainActivity : Activity() {
     }
 
     private fun chooseQrImage() {
+        if (!allowProfileImport()) return
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "image/*"
@@ -1319,6 +1334,10 @@ class MainActivity : Activity() {
     }
 
     private fun applyImportedConfig(parsed: Config, status: String) {
+        // Defense in depth: never replace the saved/pending profile while a tunnel is
+        // starting, active, or shutting down. The live tunnel would otherwise keep
+        // using the old config while diagnostics and persistence switch to the new one.
+        if (!allowProfileImport()) return
         pendingConfig = parsed
         val persisted = try {
             ConfigVault.save(this, parsed.toWgQuickString())
