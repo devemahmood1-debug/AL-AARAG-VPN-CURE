@@ -90,6 +90,8 @@ jobs:
           test "$(grep -Fc 'if (!allowProfileImport()) return' app/src/main/java/com/mahmood/vpn/MainActivity.kt)" -ge 4
           grep -Fq 'SpeedTestClient.run' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'private fun buildBottomNavigation(): View' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'override fun onBackPressed()' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'HapticFeedbackConstants.KEYBOARD_TAP' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'private fun buildLocationsPage(): View' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'private fun buildProfilesPage(): View' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'private fun buildDiagnosticsPage(): View' app/src/main/java/com/mahmood/vpn/MainActivity.kt
