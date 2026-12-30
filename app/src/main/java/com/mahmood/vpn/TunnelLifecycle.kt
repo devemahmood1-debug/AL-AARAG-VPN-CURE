@@ -21,14 +21,20 @@ internal data class TunnelLifecycleSnapshot(
     val phase: TunnelPhase,
     val connectionDesired: Boolean,
     val recoveryPending: Boolean,
-    val generation: Long
+    val generation: Long,
+    val recoveryAttempts: Int
 )
 
 internal class TunnelLifecycle {
+    private companion object {
+        const val MAX_RECOVERY_ATTEMPTS = 3
+    }
+
     private var phase = TunnelPhase.IDLE
     private var connectionDesired = false
     private var recoveryPending = false
     private var generation = 0L
+    private var recoveryAttempts = 0
 
     @Synchronized
     fun beginUserConnect(): Long? {
@@ -43,6 +49,7 @@ internal class TunnelLifecycle {
         generation += 1
         connectionDesired = true
         recoveryPending = false
+        recoveryAttempts = 0
         phase = TunnelPhase.STARTING
         return generation
     }
@@ -52,6 +59,7 @@ internal class TunnelLifecycle {
         if (!canAttemptRecoveryLocked()) return null
 
         generation += 1
+        recoveryAttempts += 1
         recoveryPending = false
         phase = TunnelPhase.RECONNECTING
         return generation
@@ -68,6 +76,7 @@ internal class TunnelLifecycle {
             if (phase == TunnelPhase.STOPPING) return false
             phase = TunnelPhase.CONNECTED
             recoveryPending = false
+            recoveryAttempts = 0
             return true
         }
 
@@ -83,6 +92,7 @@ internal class TunnelLifecycle {
             TunnelPhase.DISCONNECTED,
             TunnelPhase.FAILED -> {
                 recoveryPending = connectionDesired
+                recoveryAttempts = 0
                 phase = TunnelPhase.DISCONNECTED
                 true
             }
@@ -98,17 +108,27 @@ internal class TunnelLifecycle {
         ) {
             phase = TunnelPhase.CONNECTED
             recoveryPending = false
+            recoveryAttempts = 0
         }
     }
 
     @Synchronized
-    fun failConnect(operation: Long, backendStillUp: Boolean) {
+    fun failConnect(
+        operation: Long,
+        backendStillUp: Boolean,
+        wasRecoveryAttempt: Boolean = false
+    ) {
         if (operation != generation) return
 
         if (backendStillUp) {
             phase = TunnelPhase.CONNECTED
             connectionDesired = true
             recoveryPending = false
+        } else if (wasRecoveryAttempt && recoveryAttempts < MAX_RECOVERY_ATTEMPTS) {
+            // Keep the original user intent for a small, bounded retry window.
+            phase = TunnelPhase.DISCONNECTED
+            connectionDesired = true
+            recoveryPending = true
         } else {
             phase = TunnelPhase.FAILED
             connectionDesired = false
@@ -131,6 +151,7 @@ internal class TunnelLifecycle {
         generation += 1
         connectionDesired = false
         recoveryPending = false
+        recoveryAttempts = 0
         phase = TunnelPhase.STOPPING
         return generation
     }
@@ -141,6 +162,7 @@ internal class TunnelLifecycle {
         phase = TunnelPhase.IDLE
         connectionDesired = false
         recoveryPending = false
+        recoveryAttempts = 0
     }
 
     @Synchronized
@@ -150,6 +172,7 @@ internal class TunnelLifecycle {
         // A failed manual disconnect must never silently arm auto-reconnect.
         connectionDesired = false
         recoveryPending = false
+        recoveryAttempts = 0
     }
 
     @Synchronized
@@ -160,9 +183,11 @@ internal class TunnelLifecycle {
         phase = phase,
         connectionDesired = connectionDesired,
         recoveryPending = recoveryPending,
-        generation = generation
+        generation = generation,
+        recoveryAttempts = recoveryAttempts
     )
 
     private fun canAttemptRecoveryLocked(): Boolean =
-        phase == TunnelPhase.DISCONNECTED && connectionDesired && recoveryPending
+        phase == TunnelPhase.DISCONNECTED && connectionDesired && recoveryPending &&
+            recoveryAttempts < MAX_RECOVERY_ATTEMPTS
 }
