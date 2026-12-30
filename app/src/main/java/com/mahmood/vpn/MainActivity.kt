@@ -1386,7 +1386,7 @@ class MainActivity : Activity() {
                 .apply { setPadding(0,dp(10),0,dp(3)) },matchWrap())
             val missing = (2 - recent.map { it.countryCode }.distinct().size).coerceAtLeast(1)
             card.addView(makeText(
-                "اختبر ${missing} دولة أخرى على ${networkTypeLabel(networkType)}. نحفظ القياس بعد اتصال فعلي مع توجيه IPv4 كاملاً عبر النفق. صلاحية القياس 7 أيام.",
+                "اختبر ${missing} دولة أخرى على ${networkTypeLabel(networkType)}. نحفظ القياس بعد اتصال فعلي مع توجيه IPv4 وIPv6 كاملاً عبر النفق. صلاحية القياس 7 أيام.",
                 9,muted,false
             ),matchWrap())
         }
@@ -1459,6 +1459,9 @@ class MainActivity : Activity() {
             setPadding(dp(10),dp(9),dp(10),dp(8))
             isClickable = true
             isFocusable = true
+            val rippleValue = android.util.TypedValue()
+            theme.resolveAttribute(android.R.attr.selectableItemBackground, rippleValue, true)
+            if (rippleValue.resourceId != 0) foreground = getDrawable(rippleValue.resourceId)
 
             val top = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -1799,10 +1802,10 @@ class MainActivity : Activity() {
                     refreshActions()
                     scheduleHandshakeCheck()
                     updateHomeProfileSummary()
-                    val connectedCountry = VpnRuntime.activeCountryName
+                    val connectedLabel = VpnRuntime.activeCountryName ?: VpnRuntime.activeProfileName
                     Toast.makeText(
                         this,
-                        if (connectedCountry != null) "تم الاتصال عبر ملف $connectedCountry" else "تم اتصال WireGuard",
+                        if (connectedLabel != null) "تم الاتصال عبر ملف $connectedLabel" else "تم اتصال WireGuard",
                         Toast.LENGTH_LONG
                     ).show()
                     refreshCountryTabIfVisible()
