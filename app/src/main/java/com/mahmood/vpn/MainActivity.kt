@@ -1275,10 +1275,12 @@ class MainActivity : Activity() {
         }
         val config = VpnRuntime.activeConfig
             ?: return "لم تُحفظ النتيجة؛ تعذّر تحديد إعداد النفق النشط."
-        val fullIpv4 = config.getPeers().flatMap { it.getAllowedIps() }
-            .any { it.toString() == "0.0.0.0/0" }
-        if (!fullIpv4) {
-            return "لم تُحفظ النتيجة؛ إعدادك لا يوجّه كل حركة IPv4 عبر VPN."
+        val allowedRoutes = config.getPeers().flatMap { it.getAllowedIps() }
+            .map { it.toString() }.toSet()
+        val fullIpv4 = "0.0.0.0/0" in allowedRoutes
+        val fullIpv6 = "::/0" in allowedRoutes
+        if (!fullIpv4 || !fullIpv6) {
+            return "لم تُحفظ النتيجة؛ يلزم توجيه IPv4 وIPv6 كاملاً عبر VPN لضمان مسار الاختبار."
         }
         val location = activeProtonLocation()
             ?: return "لم تُحفظ النتيجة؛ الملف النشط غير مصنّف ضمن دول Proton."
@@ -2562,7 +2564,7 @@ class MainActivity : Activity() {
         }
 
         fun resumeAnimation() {
-            if (!animator.isStarted) animator.start()
+            if (isAttachedToWindow && !animator.isStarted) animator.start()
         }
 
         override fun onAttachedToWindow() {
