@@ -1385,8 +1385,6 @@ class MainActivity : Activity() {
         return UnderlyingNetworkSnapshot(type, selected.first.networkHandle)
     }
 
-    private fun currentNetworkType(): String = currentUnderlyingNetworkSnapshot()?.type ?: "other"
-
     private fun networkTypeLabel(networkType: String): String = when (networkType) {
         "wifi" -> "Wi‑Fi"
         "mobile" -> "بيانات الهاتف"
@@ -1443,7 +1441,12 @@ class MainActivity : Activity() {
         ) {
             return "اكتمل الاختبار، لكن الشبكة الأساسية تغيّرت أو تعذّر التحقق من هويتها؛ لم نستخدمه للتوصية."
         }
-        if (startNetworkType == null || startNetworkType != finishNetworkType) {
+        if (startNetworkType !in setOf("wifi", "mobile", "ethernet") ||
+            finishNetworkType !in setOf("wifi", "mobile", "ethernet")
+        ) {
+            return "لم تُستخدم النتيجة؛ نوع شبكة الوصول غير محدد بما يكفي لبناء مقارنة موثوقة."
+        }
+        if (startNetworkType != finishNetworkType) {
             return "اكتمل الاختبار، لكن تغيّر نوع الشبكة أثناء القياس؛ لم نستخدمه للتوصية."
         }
         if (result.successfulProbes < 5) {
@@ -1487,12 +1490,13 @@ class MainActivity : Activity() {
     }
 
     private fun buildRecommendationCard(): View {
-        val networkType = currentNetworkType()
-        val recent = CountryBenchmarkStore.recent(this,networkType)
+        val networkType = currentUnderlyingNetworkSnapshot()?.type
+            ?.takeIf { it in setOf("wifi", "mobile", "ethernet") }
+        val recent = networkType?.let { CountryBenchmarkStore.recent(this,it) }.orEmpty()
         val qualityRecent = recent.filter {
             it.jitterMs != null && it.failedProbePercent != null && it.successfulProbes != null
         }
-        val best = CountryBenchmarkStore.best(this,networkType)
+        val best = networkType?.let { CountryBenchmarkStore.best(this,it) }
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(
@@ -1517,6 +1521,13 @@ class MainActivity : Activity() {
             setPadding(dp(8),dp(5),dp(8),dp(5))
         })
         card.addView(head,matchWrap())
+        if (networkType == null) {
+            card.addView(makeText(
+                "لا يمكن التحقق من شبكة الوصول الفعلية حالياً. لم نعرض ترشيحاً حتى لا نقارن قياسات من مسارات غير مؤكدة.",
+                10,muted,false
+            ).apply { setPadding(0,dp(10),0,0) },matchWrap())
+            return card
+        }
         if (best != null) {
             val location = protonFreeLocations.firstOrNull { it.countryCode == best.countryCode }
             card.addView(makeText(
@@ -1559,7 +1570,9 @@ class MainActivity : Activity() {
         val profiles = runCatching { ProfileVault.list(this) }.getOrNull().orEmpty()
         val selectedId = activeProfileId ?: runCatching { ProfileVault.activeId(this) }.getOrNull()
         val activeLocation = activeProtonLocation()
-        val recommendation = CountryBenchmarkStore.best(this,currentNetworkType())
+        val networkType = currentUnderlyingNetworkSnapshot()?.type
+            ?.takeIf { it in setOf("wifi", "mobile", "ethernet") }
+        val recommendation = networkType?.let { CountryBenchmarkStore.best(this,it) }
         val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         protonFreeLocations.chunked(2).forEach { pair ->
             val row = LinearLayout(this).apply {
@@ -1572,9 +1585,9 @@ class MainActivity : Activity() {
                 val selected = matching.any { it.id == selectedId }
                 val connected = VpnRuntime.isUp &&
                     activeLocation?.countryCode == location.countryCode
-                val benchmark = CountryBenchmarkStore.forCountry(
-                    this@MainActivity,location.countryCode,currentNetworkType()
-                )
+                val benchmark = networkType?.let {
+                    CountryBenchmarkStore.forCountry(this@MainActivity,location.countryCode,it)
+                }
                 val recommended = recommendation?.countryCode == location.countryCode
                 row.addView(
                     buildCountryTile(location,matching.size,ready,selected,connected,recommended,benchmark),
