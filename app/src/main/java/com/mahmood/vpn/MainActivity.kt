@@ -1537,6 +1537,7 @@ class MainActivity : Activity() {
                     refreshNetworkDiagnostics()
                     Toast.makeText(this, status + " • تم حفظ الملف بأمان", Toast.LENGTH_LONG).show()
                 } catch (_: Exception) {
+                    pendingImportName = null
                     Toast.makeText(this, "فشل الحفظ المشفّر؛ بقيت ملفاتك السابقة دون تغيير", Toast.LENGTH_LONG).show()
                 }
             }
