@@ -106,7 +106,7 @@ internal object CountryBenchmarkStore {
         val successes = value.successfulProbes ?: return false
         if (!jitterValid || !failureValid || successes !in 1..7) return false
         val expectedFailure = (7 - successes) * 100.0 / 7.0
-        kotlin.math.abs(value.failedProbePercent!! - expectedFailure) < 0.001
+        return kotlin.math.abs(value.failedProbePercent!! - expectedFailure) < 0.001
     }
 
     private fun parse(json: JSONObject): CountryBenchmark = CountryBenchmark(
