@@ -103,7 +103,7 @@ jobs:
                     grep -Fq 'startNetworkType != finishNetworkType' app/src/main/java/com/mahmood/vpn/MainActivity.kt
                     grep -Fq 'NET_CAPABILITY_VALIDATED' app/src/main/java/com/mahmood/vpn/MainActivity.kt
                     grep -Fq 'country_${benchmark.countryCode}_${benchmark.networkType}' app/src/main/java/com/mahmood/vpn/CountryBenchmarkStore.kt
-          grep -Fq 'CountryBenchmarkStore.best(this,networkType)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'networkType?.let { CountryBenchmarkStore.best(this,it) }' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'manager.allNetworks' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'تم الاتصال عبر ملف' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'VpnRuntime.activeCountryName' app/src/main/java/com/mahmood/vpn/VpnNotificationService.kt
