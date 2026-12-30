@@ -8,7 +8,7 @@ Native Android WireGuard client by AL-AARAG SYSTEMS.
 - Five native bottom-navigation tabs: Home, Countries, Profiles, Performance/Diagnostics, and Security, with custom vector icons and selected-state feedback.
 - Country tiles show a green check when a matching profile is stored, highlight the selected/connected profile, and distinguish an active tunnel from a saved profile.
 - Connection toast and persistent foreground notification name the active country profile when it can be identified from the saved profile label.
-- Country recommendations use the user's actual speed-test results while connected through full IPv4 and IPv6 WireGuard routes. Results are compared only on the same validated underlying transport, expire after seven days, and require at least two different tested countries. Measurements are kept separately by transport, and a test is excluded if the access network changes during measurement.
+- Country recommendations use measured speed and HTTP probe quality while connected through full IPv4 and IPv6 WireGuard routes. They require a stable tunnel lifecycle, app routing through WireGuard, at least five successful HTTP probes out of seven, and an unchanged identifiable validated physical network. When Android exposes multiple possible physical networks while the VPN is active, the app refuses to guess and rejects the benchmark. Quality-aware recommendations compare at least two countries, expire after seven days, and keep Wi-Fi/mobile/other transports separate. Legacy measurements remain readable but are excluded from the quality ranking.
 - New adaptive launcher icon: blue and silver shield with the letter M.
 - Custom animated shield artwork with restrained orbital/ripple motion; animation pauses while the Activity is not visible.
 - Dedicated connection control, local configuration import panel, peer handshake indicator, and explicit trust-boundary notice.
@@ -30,7 +30,7 @@ Native Android WireGuard client by AL-AARAG SYSTEMS.
 - Arabic first-run welcome screen with a clear start action and local-processing notice.
 - Encrypted local WireGuard profile persistence using AES-256-GCM and a non-exportable Android Keystore key; retained across disconnects and app restarts.
 - Live RX/TX throughput derived from WireGuard GoBackend peer counters, separate from active speed-test results.
-- Seven bounded HTTP latency probes report median response time, sequential-sample jitter, and failed-probe percentage. These are application-layer HTTP probe metrics, not ICMP packet-loss measurements.
+- Seven bounded HTTP latency probes report median response time, sequential-sample jitter, and failed-probe percentage. The quality measurements are stored locally beside the country benchmark. These are application-layer HTTP probe metrics, not ICMP packet-loss measurements.
 - Country benchmark admission verifies that the VPN app itself is routed through the tunnel, both IP families have default routes, the same underlying Android Network handle remains active, and the tunnel lifecycle generation does not change during the test.
 - Split-tunnel diagnostics explicitly distinguish included, excluded, and unknown app routing. Ambiguous or unreadable rules are not treated as proof of VPN routing.
 - Download/upload/latency speed test against the dedicated endpoint at https://mahmood-vpn-speedtest.deve-mahmood1.workers.dev, with manual initiation and bounded transfers.
