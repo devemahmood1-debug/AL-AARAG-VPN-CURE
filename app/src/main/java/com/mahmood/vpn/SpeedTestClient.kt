@@ -72,7 +72,7 @@ internal object SpeedTestClient {
             downloadConnection.disconnect()
         }
         val downloadElapsed = (System.nanoTime() - downloadStarted).coerceAtLeast(1L)
-        val downloadMbps = DOWNLOAD_BYTES * 8_000.0 / downloadElapsed
+        val downloadMbps = ThroughputMetrics.megabitsPerSecond(DOWNLOAD_BYTES.toLong(), downloadElapsed)
 
         val payload = ByteArray(UPLOAD_BYTES)
         var randomState = 0x13579BDF
@@ -105,7 +105,7 @@ internal object SpeedTestClient {
             uploadConnection.disconnect()
         }
         val uploadElapsed = (System.nanoTime() - uploadStarted).coerceAtLeast(1L)
-        val uploadMbps = UPLOAD_BYTES * 8_000.0 / uploadElapsed
+        val uploadMbps = ThroughputMetrics.megabitsPerSecond(UPLOAD_BYTES.toLong(), uploadElapsed)
 
         return SpeedTestResult(
             latencyMs = latency,
@@ -127,7 +127,7 @@ internal object SpeedTestClient {
             instanceFollowRedirects = false
             setRequestProperty("Cache-Control", "no-store")
             setRequestProperty("Accept-Encoding", "identity")
-            setRequestProperty("User-Agent", "MAHMOOD-VPN-Android/1.0.0")
+            setRequestProperty("User-Agent", "MAHMOOD-VPN-Android/1.2.0")
         }
     }
 }
