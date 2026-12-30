@@ -22,6 +22,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
@@ -48,6 +49,7 @@ import java.io.ByteArrayOutputStream
 import java.io.FilterInputStream
 import java.io.IOException
 import java.util.EnumMap
+import java.util.Locale
 import java.util.concurrent.Executors
 
 private const val MAX_CONFIG_BYTES = 256 * 1024
@@ -119,6 +121,7 @@ class MainActivity : Activity() {
     private val danger = Color.rgb(255, 139, 151)
 
     private val executor = Executors.newSingleThreadExecutor()
+    private val speedTestExecutor = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
 
     private lateinit var tunnelState: TextView
@@ -127,6 +130,22 @@ class MainActivity : Activity() {
     private lateinit var primaryAction: LinearLayout
     private lateinit var primaryActionTitle: TextView
     private lateinit var shieldView: ShieldSignalView
+    private lateinit var speedDial: SpeedDialView
+    private lateinit var liveDownloadState: TextView
+    private lateinit var liveUploadState: TextView
+    private lateinit var measuredPingState: TextView
+    private lateinit var measuredDownloadState: TextView
+    private lateinit var measuredUploadState: TextView
+    private lateinit var speedTestButton: TextView
+    private lateinit var speedTestStatus: TextView
+    private lateinit var routeDiagnosticsState: TextView
+    private lateinit var dnsDiagnosticsState: TextView
+    private lateinit var mtuDiagnosticsState: TextView
+
+    private var isSpeedTestRunning = false
+    private var lastRxBytes: Long? = null
+    private var lastTxBytes: Long? = null
+    private var lastStatsAtMs: Long? = null
 
     private var pendingConfig: Config? = null
     private var isStarting = false
@@ -277,7 +296,6 @@ class MainActivity : Activity() {
             setBackgroundColor(backgroundColor)
             overScrollMode = View.OVER_SCROLL_NEVER
         }
-
         scroll.setOnApplyWindowInsetsListener { view, insets ->
             @Suppress("DEPRECATION")
             val systemBarInsets = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -293,62 +311,292 @@ class MainActivity : Activity() {
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
-            setPadding(dp(20), dp(18), dp(20), dp(30))
+            setPadding(dp(18), dp(16), dp(18), dp(28))
         }
         scroll.addView(page)
 
         page.addView(buildHeader(), matchWrap())
-        page.addView(
-            makeText("اتصالك. تحت سيطرتك.", 25, silver, true).apply {
-                setPadding(0, dp(25), 0, dp(5))
-            },
-            matchWrap()
-        )
-        page.addView(
-            makeText("إدارة مباشرة لنفق WireGuard الخاص بك.", 13, muted, false),
-            matchWrap()
-        )
+        page.addView(makeText("اتصالك. تحت سيطرتك.", 25, silver, true).apply {
+            setPadding(0, dp(22), 0, dp(4))
+        }, matchWrap())
+        page.addView(makeText("تحكم واضح، وقياسات فعلية، وإعداد محفوظ بأمان.", 12, muted, false), matchWrap())
 
-        page.addView(buildConnectionCard(), matchWrap().apply { topMargin = dp(20) })
-
-        page.addView(
-            makeText("إدارة الاتصال", 16, silver, true).apply {
-                setPadding(0, dp(25), 0, dp(11))
-            },
-            matchWrap()
-        )
+        page.addView(buildConnectionCard(), matchWrap().apply { topMargin = dp(18) })
 
         primaryAction = buildPrimaryAction()
         primaryActionTitle = primaryAction.getChildAt(0) as TextView
         primaryAction.setOnClickListener {
             if (isUp) disconnectTunnel() else requestConnect()
         }
-        page.addView(primaryAction, matchWrap())
+        page.addView(primaryAction, matchWrap().apply { topMargin = dp(12) })
 
-        page.addView(buildConfigCard(), matchWrap().apply { topMargin = dp(11) })
+        page.addView(buildSpeedDashboard(), matchWrap().apply { topMargin = dp(18) })
+        page.addView(makeSectionTitle("ملف الاتصال", "PROFILE"), matchWrap().apply { topMargin = dp(23) })
+        page.addView(buildConfigCard(), matchWrap().apply { topMargin = dp(10) })
         page.addView(buildQrActions(), matchWrap().apply { topMargin = dp(9) })
+        page.addView(makeSectionTitle("تشخيص الشبكة", "NETWORK HEALTH"), matchWrap().apply { topMargin = dp(22) })
+        page.addView(buildNetworkDiagnostics(), matchWrap().apply { topMargin = dp(10) })
+        page.addView(buildTrustNotice(), matchWrap().apply { topMargin = dp(17) })
 
-        page.addView(
-            makeText("مؤشرات النفق", 16, silver, true).apply {
-                setPadding(0, dp(24), 0, dp(11))
-            },
-            matchWrap()
-        )
-        page.addView(buildMetrics(), matchWrap())
-
-        page.addView(buildTrustNotice(), matchWrap().apply { topMargin = dp(18) })
-
-        page.addView(
-            makeText("AL-AARAG SYSTEMS   •   MAHMOOD VPN   •   0.5.0", 9, 0xFF536B82.toInt(), true).apply {
-                gravity = Gravity.CENTER
-                letterSpacing = .08f
-                setPadding(0, dp(24), 0, 0)
-            },
-            matchWrap()
-        )
+        page.addView(makeText("AL-AARAG SYSTEMS   •   MAHMOOD VPN   •   0.6.0", 9, 0xFF536B82.toInt(), true).apply {
+            gravity = Gravity.CENTER
+            letterSpacing = .08f
+            setPadding(0, dp(24), 0, 0)
+        }, matchWrap())
 
         setContentView(scroll)
+        restoreSavedConfiguration()
+        refreshNetworkDiagnostics()
         applyTunnelState(if (VpnRuntime.isUp) Tunnel.State.UP else Tunnel.State.DOWN)
+    }
+
+    private fun makeSectionTitle(title: String, eyebrow: String): View {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            addView(makeText(title, 16, silver, true),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(makeText(eyebrow, 8, 0xFF62BDEB.toInt(), true).apply {
+                letterSpacing = .12f
+            })
+        }
+    }
+
+    private fun buildSpeedDashboard(): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xFF112B45.toInt(), 0xFF0A1B2E.toInt(), 0xFF081626.toInt())
+            ).apply {
+                cornerRadius = dp(24).toFloat()
+                setStroke(dp(1), 0xFF2C5677.toInt())
+            }
+            elevation = dp(4).toFloat()
+            setPadding(dp(15), dp(15), dp(15), dp(15))
+        }
+
+        val heading = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        val headingCopy = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(makeText("مقياس سرعة الاتصال", 15, silver, true))
+            addView(makeText("معدل النقل الفعلي عبر واجهة النفق", 10, muted, false).apply {
+                setPadding(0, dp(4), 0, 0)
+            })
+        }
+        heading.addView(headingCopy, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        heading.addView(makeText("LIVE", 9, cyan, true).apply {
+            letterSpacing = .12f
+            background = rounded(0xFF102E47.toInt(), 24, 0xFF2F7198.toInt())
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+        })
+        card.addView(heading, matchWrap())
+
+        val mainRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setPadding(0, dp(13), 0, dp(10))
+        }
+        speedDial = SpeedDialView(this)
+        mainRow.addView(speedDial, LinearLayout.LayoutParams(dp(154), dp(154)))
+
+        val liveValues = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), 0, 0, 0)
+        }
+        liveDownloadState = makeText("0.0 Mbps", 16, silver, true)
+        liveUploadState = makeText("0.0 Mbps", 16, silver, true)
+        liveValues.addView(buildSpeedValueRow("↓", "تنزيل مباشر", liveDownloadState, cyan), matchWrap())
+        liveValues.addView(buildSpeedValueRow("↑", "رفع مباشر", liveUploadState, 0xFF8DA8FF.toInt()).apply {
+            setPadding(0, dp(14), 0, 0)
+        }, matchWrap())
+        liveValues.addView(makeText("يتحدّث تلقائياً كل ثانية أثناء الاتصال", 9, muted, false).apply {
+            setPadding(0, dp(12), 0, 0)
+        }, matchWrap())
+        mainRow.addView(liveValues, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        card.addView(mainRow, matchWrap())
+
+        card.addView(makeText("آخر اختبار سرعة", 11, 0xFFB7C9DB.toInt(), true).apply {
+            setPadding(0, dp(5), 0, dp(8))
+        }, matchWrap())
+        val resultRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        val pingMetric = buildResultMetric("PING", "— ms")
+        measuredPingState = pingMetric.getChildAt(1) as TextView
+        val downMetric = buildResultMetric("DOWNLOAD", "— Mbps")
+        measuredDownloadState = downMetric.getChildAt(1) as TextView
+        val upMetric = buildResultMetric("UPLOAD", "— Mbps")
+        measuredUploadState = upMetric.getChildAt(1) as TextView
+        resultRow.addView(pingMetric, LinearLayout.LayoutParams(0, dp(70), 1f))
+        resultRow.addView(View(this), LinearLayout.LayoutParams(dp(7), 1))
+        resultRow.addView(downMetric, LinearLayout.LayoutParams(0, dp(70), 1f))
+        resultRow.addView(View(this), LinearLayout.LayoutParams(dp(7), 1))
+        resultRow.addView(upMetric, LinearLayout.LayoutParams(0, dp(70), 1f))
+        card.addView(resultRow, matchWrap())
+
+        speedTestStatus = makeText(
+            "الاختبار يقيس المسار الحالي؛ قد يمر خارج النفق عند استخدام توجيه جزئي.",
+            9, muted, false
+        ).apply { setPadding(0, dp(10), 0, dp(8)) }
+        card.addView(speedTestStatus, matchWrap())
+
+        speedTestButton = TextView(this).apply {
+            text = "اختبار سرعة الإنترنت"
+            textSize = 13f
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            minimumHeight = dp(49)
+            isClickable = true
+            isFocusable = true
+            background = GradientDrawable(
+                GradientDrawable.Orientation.RIGHT_LEFT,
+                intArrayOf(0xFF55C9FF.toInt(), 0xFF168BD0.toInt(), 0xFF1266A7.toInt())
+            ).apply {
+                cornerRadius = dp(15).toFloat()
+                setStroke(dp(1), 0xFF8ADFFF.toInt())
+            }
+            setOnClickListener { runSpeedTest() }
+        }
+        card.addView(speedTestButton, matchWrap())
+        return card
+    }
+
+    private fun buildSpeedValueRow(
+        symbol: String,
+        label: String,
+        value: TextView,
+        accent: Int
+    ): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            addView(makeText(symbol, 21, accent, true), LinearLayout.LayoutParams(dp(25), dp(30)))
+            val labels = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(value)
+                addView(makeText(label, 9, muted, false).apply { setPadding(0, dp(3), 0, 0) })
+            }
+            addView(labels, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+    }
+
+    private fun buildResultMetric(eyebrow: String, initial: String): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = rounded(0xFF0A1A2C.toInt(), 13, 0xFF23435F.toInt())
+            setPadding(dp(5), dp(9), dp(5), dp(8))
+            addView(makeText(eyebrow, 7, 0xFF71C6EF.toInt(), true).apply {
+                letterSpacing = .08f
+            })
+            addView(makeText(initial, 11, silver, true).apply { setPadding(0, dp(7), 0, 0) })
+        }
+    }
+
+    private fun buildNetworkDiagnostics(): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(0xFF0C2034.toInt(), 18, 0xFF25445F.toInt())
+            setPadding(dp(14), dp(13), dp(14), dp(13))
+        }
+        routeDiagnosticsState = makeText("مسار النفق: بانتظار الإعداد", 11, silver, true)
+        dnsDiagnosticsState = makeText("DNS: —", 10, muted, false).apply { setPadding(0, dp(9), 0, 0) }
+        mtuDiagnosticsState = makeText("MTU: —", 10, muted, false).apply { setPadding(0, dp(7), 0, 0) }
+        card.addView(routeDiagnosticsState, matchWrap())
+        card.addView(dnsDiagnosticsState, matchWrap())
+        card.addView(mtuDiagnosticsState, matchWrap())
+        return card
+    }
+
+    private fun refreshNetworkDiagnostics() {
+        if (!::routeDiagnosticsState.isInitialized) return
+        val config = pendingConfig ?: VpnRuntime.activeConfig
+        if (config == null) {
+            routeDiagnosticsState.text = "مسار النفق: لا يوجد إعداد محفوظ"
+            dnsDiagnosticsState.text = "DNS: غير متاح"
+            mtuDiagnosticsState.text = "MTU: غير متاح"
+            return
+        }
+
+        val allowed = config.getPeers().flatMap { peer ->
+            peer.getAllowedIps().map { it.toString() }
+        }.toSet()
+        val fullV4 = "0.0.0.0/0" in allowed
+        val fullV6 = "::/0" in allowed
+        val routeLabel = when {
+            fullV4 && fullV6 -> "توجيه كامل: IPv4 + IPv6"
+            fullV4 -> "توجيه IPv4 كامل فقط؛ راجع تغطية IPv6"
+            fullV6 -> "توجيه IPv6 كامل فقط؛ راجع تغطية IPv4"
+            else -> "توجيه جزئي؛ بعض الحركة قد لا تمر عبر النفق"
+        }
+        routeDiagnosticsState.text = "التوجيه: " + routeLabel
+
+        val dns = config.getInterface().getDnsServers()
+        dnsDiagnosticsState.text = if (dns.isEmpty()) {
+            "DNS: لا توجد خوادم محددة في الإعداد"
+        } else {
+            "DNS: " + dns.joinToString { it.hostAddress ?: "?" }
+        }
+
+        val mtu = config.getInterface().getMtu()
+        mtuDiagnosticsState.text = if (mtu.isPresent) {
+            "MTU: " + mtu.get()
+        } else {
+            "MTU: تلقائي من المحرك/النظام"
+        }
+    }
+
+    private fun runSpeedTest() {
+        if (isSpeedTestRunning || !::speedTestButton.isInitialized) return
+        isSpeedTestRunning = true
+        speedTestButton.isEnabled = false
+        speedTestButton.alpha = .65f
+        speedTestButton.text = "جارٍ قياس الاتصال…"
+        speedTestStatus.text = if (isUp) {
+            "القياس أثناء اتصال VPN ويخضع لقواعد AllowedIPs."
+        } else {
+            "قياس سرعة الشبكة الأساسية دون VPN."
+        }
+
+        speedTestExecutor.execute {
+            try {
+                val result = SpeedTestClient.run()
+                runOnUiThread {
+                    measuredPingState.text = String.format(Locale.US, "%.0f ms", result.latencyMs)
+                    measuredDownloadState.text = String.format(Locale.US, "%.1f Mbps", result.downloadMbps)
+                    measuredUploadState.text = String.format(Locale.US, "%.1f Mbps", result.uploadMbps)
+                    speedTestStatus.text = if (isUp) "اكتمل الاختبار أثناء اتصال VPN" else "اكتمل الاختبار دون VPN"
+                    isSpeedTestRunning = false
+                    speedTestButton.isEnabled = true
+                    speedTestButton.alpha = 1f
+                    speedTestButton.text = "إعادة اختبار السرعة"
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    speedTestStatus.text = when (error) {
+                        is java.net.SocketTimeoutException -> "انتهت مهلة القياس؛ الاتصال بطيء جداً أو الخادم غير متاح."
+                        is java.net.UnknownHostException -> "تعذّر حل اسم الخادم؛ افحص DNS واتصال الإنترنت."
+                        else -> "فشل الاختبار: " + (error.message?.take(90) ?: "تعذّر الوصول إلى خادم القياس")
+                    }
+                    isSpeedTestRunning = false
+                    speedTestButton.isEnabled = true
+                    speedTestButton.alpha = 1f
+                    speedTestButton.text = "إعادة محاولة الاختبار"
+                }
+            }
+        }
     }
 
     private fun buildQrActions(): View {
@@ -616,6 +864,7 @@ class MainActivity : Activity() {
     }
 
     private fun applyTunnelState(state: Tunnel.State) {
+        val wasUp = isUp
         isUp = state == Tunnel.State.UP
         if (isUp) {
             isStarting = false
@@ -623,18 +872,32 @@ class MainActivity : Activity() {
             tunnelState.text = "النفق يعمل محلياً"
             tunnelState.setTextColor(cyan)
             shieldView.setConnected(true)
-            if (handshakeState.text == "بانتظار البيانات") {
-                handshakeState.text = "جارٍ الرصد"
-            }
-            scheduleHandshakeCheck()
+            if (handshakeState.text == "بانتظار البيانات") handshakeState.text = "جارٍ الرصد"
+            if (!wasUp) scheduleHandshakeCheck()
         } else {
             if (!isDisconnecting) isStarting = false
             tunnelState.text = if (isDisconnecting) "جارٍ قطع الاتصال…" else "النفق غير متصل"
             tunnelState.setTextColor(if (isDisconnecting) cyan else silver)
             shieldView.setConnected(false)
             handler.removeCallbacks(handshakePoll)
+            lastRxBytes = null
+            lastTxBytes = null
+            lastStatsAtMs = null
+            if (::speedDial.isInitialized) {
+                speedDial.setSpeed(0.0)
+                liveDownloadState.text = "0.0 Mbps"
+                liveUploadState.text = "0.0 Mbps"
+            }
             if (!isDisconnecting) handshakeState.text = "بانتظار البيانات"
         }
+        if (::speedTestStatus.isInitialized) {
+            speedTestStatus.text = if (isUp) {
+                "اختبار أثناء VPN؛ مسار الاختبار يتبع AllowedIPs."
+            } else {
+                "اختبار الشبكة الأساسية دون VPN."
+            }
+        }
+        if (::routeDiagnosticsState.isInitialized) refreshNetworkDiagnostics()
         refreshActions()
     }
 
@@ -658,7 +921,7 @@ class MainActivity : Activity() {
                 primaryAction.isEnabled = true
             }
             pendingConfig != null -> {
-                primaryActionTitle.text = "بدء اتصال WireGuard"
+                primaryActionTitle.text = "اتصال باستخدام الإعداد المحفوظ"
                 primaryAction.alpha = 1f
                 primaryAction.isEnabled = true
             }
@@ -742,8 +1005,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     isStarting = false
                     isUp = true
-                    pendingConfig = null
-                    configState.text = "تم تحميل الإعداد محلياً"
+                    configState.text = "الإعداد محفوظ ومشفّر؛ جاهز لإعادة الاتصال"
                     configState.setTextColor(cyan)
                     tunnelState.text = "النفق يعمل محلياً"
                     tunnelState.setTextColor(cyan)
@@ -788,8 +1050,7 @@ class MainActivity : Activity() {
                     isDisconnecting = false
                     isStarting = false
                     isUp = false
-                    pendingConfig = null
-                    configState.text = "تم قطع الاتصال؛ استورد إعداداً عند الحاجة"
+                    configState.text = "تم قطع الاتصال؛ إعدادك محفوظ وجاهز لإعادة الاتصال"
                     configState.setTextColor(muted)
                     tunnelState.text = "النفق غير متصل"
                     tunnelState.setTextColor(silver)
@@ -817,15 +1078,28 @@ class MainActivity : Activity() {
     private val handshakePoll: Runnable = object : Runnable {
         override fun run() {
             if (!VpnRuntime.isUp) return
-
             executor.execute {
                 try {
                     val cfg = VpnRuntime.activeConfig
                     val stats = if (cfg != null) {
                         VpnRuntime.backend(applicationContext).getStatistics(VpnRuntime.tunnel)
-                    } else {
-                        null
-                    }
+                    } else null
+
+                    val now = SystemClock.elapsedRealtime()
+                    val rx = stats?.totalRx() ?: 0L
+                    val tx = stats?.totalTx() ?: 0L
+                    val previousAt = lastStatsAtMs
+                    val elapsed = if (previousAt != null) (now - previousAt).coerceAtLeast(1L) else 0L
+                    val downMbps = if (elapsed > 0L && lastRxBytes != null && rx >= lastRxBytes!!) {
+                        (rx - lastRxBytes!!) * 8.0 / (elapsed * 1000.0)
+                    } else 0.0
+                    val upMbps = if (elapsed > 0L && lastTxBytes != null && tx >= lastTxBytes!!) {
+                        (tx - lastTxBytes!!) * 8.0 / (elapsed * 1000.0)
+                    } else 0.0
+                    lastRxBytes = rx
+                    lastTxBytes = tx
+                    lastStatsAtMs = now
+
                     val latestHandshake = cfg?.peers
                         ?.mapNotNull { peer ->
                             stats?.peer(peer.publicKey)
@@ -833,31 +1107,29 @@ class MainActivity : Activity() {
                                 ?.takeIf { timestamp -> timestamp > 0L }
                         }
                         ?.maxOrNull() ?: 0L
-
                     val ageMillis = if (latestHandshake > 0L) {
                         System.currentTimeMillis() - latestHandshake
-                    } else {
-                        Long.MAX_VALUE
-                    }
+                    } else Long.MAX_VALUE
                     val recentHandshake = ageMillis in 0..180_000L
 
                     runOnUiThread {
                         if (VpnRuntime.isUp && ::handshakeState.isInitialized) {
-                            handshakeState.text = if (recentHandshake) {
-                                "مصافحة حديثة"
-                            } else {
-                                "لا توجد مصافحة حديثة"
-                            }
+                            handshakeState.text = if (recentHandshake) "مصافحة حديثة" else "لا توجد مصافحة حديثة"
                             handshakeState.setTextColor(if (recentHandshake) cyan else 0xFFFFC37A.toInt())
-                            handler.postDelayed(handshakePoll, 3000)
+                            if (::speedDial.isInitialized) {
+                                speedDial.setSpeed(downMbps)
+                                liveDownloadState.text = String.format(Locale.US, "%.1f Mbps", downMbps)
+                                liveUploadState.text = String.format(Locale.US, "%.1f Mbps", upMbps)
+                            }
+                            handler.postDelayed(handshakePoll, 1000L)
                         }
                     }
                 } catch (_: Exception) {
                     runOnUiThread {
                         if (VpnRuntime.isUp && ::handshakeState.isInitialized) {
-                            handshakeState.text = "تعذرت قراءة النظير"
+                            handshakeState.text = "تعذرت قراءة بيانات النظير"
                             handshakeState.setTextColor(danger)
-                            handler.postDelayed(handshakePoll, 5000)
+                            handler.postDelayed(handshakePoll, 2000L)
                         }
                     }
                 }
@@ -867,7 +1139,10 @@ class MainActivity : Activity() {
 
     private fun scheduleHandshakeCheck() {
         handler.removeCallbacks(handshakePoll)
-        if (VpnRuntime.isUp) handler.postDelayed(handshakePoll, 1200)
+        lastRxBytes = null
+        lastTxBytes = null
+        lastStatsAtMs = null
+        if (VpnRuntime.isUp) handler.postDelayed(handshakePoll, 350)
     }
 
     private fun chooseConfig() {
@@ -917,7 +1192,7 @@ class MainActivity : Activity() {
         executor.execute {
             try {
                 val parsed = parseConfig(uri)
-                require(parsed.peers.isNotEmpty())
+                require(parsed.getPeers().isNotEmpty())
                 runOnUiThread { applyImportedConfig(parsed, "تم استيراد ملف WireGuard محلياً") }
             } catch (error: Exception) {
                 val message = if (error.message?.contains("exceeds 256 KiB", ignoreCase = true) == true) {
@@ -968,7 +1243,7 @@ class MainActivity : Activity() {
         if (!hasInterface) throw InvalidQrPayloadException()
 
         val parsed = Config.parse(ByteArrayInputStream(bytes))
-        if (parsed.peers.isEmpty()) throw InvalidQrPayloadException()
+        if (parsed.getPeers().isEmpty()) throw InvalidQrPayloadException()
         return parsed
     }
 
@@ -1041,17 +1316,54 @@ class MainActivity : Activity() {
 
     private fun applyImportedConfig(parsed: Config, status: String) {
         pendingConfig = parsed
-        configState.text = status
-        configState.setTextColor(cyan)
+        val persisted = try {
+            ConfigVault.save(this, parsed.toWgQuickString())
+            true
+        } catch (_: Exception) {
+            false
+        }
+        configState.text = if (persisted) {
+            "تم الحفظ مشفّراً على الجهاز • لن تحتاج لإعادة الاستيراد"
+        } else {
+            "تم الاستيراد لهذه الجلسة فقط؛ تعذّر الحفظ المشفّر"
+        }
+        configState.setTextColor(if (persisted) cyan else 0xFFFFC37A.toInt())
         handshakeState.text = "جاهز بعد الاتصال"
         handshakeState.setTextColor(muted)
         refreshActions()
-        Toast.makeText(this, "تم قبول إعداد WireGuard محلياً", Toast.LENGTH_LONG).show()
+        refreshNetworkDiagnostics()
+        Toast.makeText(
+            this,
+            if (persisted) "تم حفظ إعداد WireGuard بأمان" else "تعذّر الحفظ الآمن؛ الإعداد متاح لهذه الجلسة فقط",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+
+    private fun restoreSavedConfiguration() {
+        if (pendingConfig != null) return
+        try {
+            val saved = ConfigVault.load(this) ?: return
+            val parsed = Config.parse(ByteArrayInputStream(saved.toByteArray(Charsets.UTF_8)))
+            require(parsed.getPeers().isNotEmpty())
+            pendingConfig = parsed
+            configState.text = "إعداد محفوظ ومشفّر • جاهز لإعادة الاتصال"
+            configState.setTextColor(cyan)
+            handshakeState.text = "جاهز بعد الاتصال"
+            refreshActions()
+        } catch (_: Exception) {
+            ConfigVault.clear(this, deleteKey = true)
+            pendingConfig = null
+            configState.text = "تعذّر فتح الإعداد المحفوظ؛ استورد إعداداً جديداً"
+            configState.setTextColor(danger)
+        }
     }
 
     private fun showImportFailure(message: String) {
-        pendingConfig = null
-        configState.text = message
+        configState.text = if (pendingConfig != null) {
+            message + " • تم الاحتفاظ بالإعداد السابق"
+        } else {
+            message
+        }
         configState.setTextColor(danger)
         refreshActions()
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
@@ -1144,6 +1456,7 @@ class MainActivity : Activity() {
         // The VPN belongs to GoBackend's VpnService, not to this Activity.
         pendingConfig = null
         executor.shutdown()
+        speedTestExecutor.shutdownNow()
         super.onDestroy()
     }
 
