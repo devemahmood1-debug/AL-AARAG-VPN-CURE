@@ -19,6 +19,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.net.VpnService
+import android.provider.OpenableColumns
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -345,7 +346,7 @@ class MainActivity : Activity() {
         page.addView(buildNetworkDiagnostics(), matchWrap().apply { topMargin = dp(10) })
         page.addView(buildTrustNotice(), matchWrap().apply { topMargin = dp(17) })
 
-        page.addView(makeText("AL-AARAG SYSTEMS   •   MAHMOOD VPN   •   0.6.0", 9, 0xFF536B82.toInt(), true).apply {
+        page.addView(makeText("AL-AARAG SYSTEMS   •   MAHMOOD VPN   •   0.7.2", 9, 0xFF536B82.toInt(), true).apply {
             gravity = Gravity.CENTER
             letterSpacing = .08f
             setPadding(0, dp(24), 0, 0)
@@ -825,11 +826,6 @@ class MainActivity : Activity() {
         return card
     }
 
-    /**
-     * Informational catalog of Proton VPN Free locations.
-     * This is not a server selector: Proton controls free-server assignment and
-     * the imported WireGuard profile remains the only source of connection data.
-     */
     private fun buildSavedProfilesAction(): View {
         return TextView(this).apply {
             text = "إدارة ملفات الاتصال المحفوظة"
@@ -910,63 +906,171 @@ class MainActivity : Activity() {
             }.setNegativeButton("إلغاء", null).show()
     }
 
+    private data class ProtonLocation(
+        val flag: String,
+        val arabicName: String,
+        val englishName: String,
+        val countryCode: String,
+        val aliases: List<String>
+    )
+
+    private val protonFreeLocations = listOf(
+        ProtonLocation("🇳🇱", "هولندا", "Netherlands", "NL", listOf("netherlands", "holland", "هولندا")),
+        ProtonLocation("🇯🇵", "اليابان", "Japan", "JP", listOf("japan", "اليابان")),
+        ProtonLocation("🇷🇴", "رومانيا", "Romania", "RO", listOf("romania", "رومانيا")),
+        ProtonLocation("🇵🇱", "بولندا", "Poland", "PL", listOf("poland", "بولندا")),
+        ProtonLocation("🇳🇴", "النرويج", "Norway", "NO", listOf("norway", "النرويج")),
+        ProtonLocation("🇨🇭", "سويسرا", "Switzerland", "CH", listOf("switzerland", "سويسرا")),
+        ProtonLocation("🇸🇬", "سنغافورة", "Singapore", "SG", listOf("singapore", "سنغافورة")),
+        ProtonLocation("🇲🇽", "المكسيك", "Mexico", "MX", listOf("mexico", "المكسيك")),
+        ProtonLocation("🇨🇦", "كندا", "Canada", "CA", listOf("canada", "كندا")),
+        ProtonLocation("🇺🇸", "الولايات المتحدة", "United States", "US", listOf("unitedstates", "usa", "us", "الولاياتالمتحدة"))
+    )
+
+    private fun normalizeLocationName(value: String): String =
+        value.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
+
+    private fun profilesForLocation(
+        location: ProtonLocation,
+        profiles: List<ProfileVault.Profile>
+    ): List<ProfileVault.Profile> {
+        val aliases = location.aliases.map(::normalizeLocationName)
+        return profiles.filter { profile ->
+            val name = normalizeLocationName(profile.name)
+            val protonServerSuffix = Regex(
+                "(?:^|[^A-Z])" + Regex.escape(location.countryCode) + "(?:-[A-Z0-9]+)*$",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(profile.name)
+            protonServerSuffix || aliases.any { alias ->
+                name == alias || name.startsWith(alias + "server") ||
+                    name.startsWith(alias + "node") ||
+                    (name.startsWith(alias) && name.removePrefix(alias).all { it.isDigit() })
+            }
+        }
+    }
+
+    private fun chooseProtonLocation(location: ProtonLocation) {
+        if (!allowProfileImport()) return
+        val profiles = try {
+            ProfileVault.list(this)
+        } catch (_: Exception) {
+            Toast.makeText(this, "تعذّرت قراءة مخزن الملفات؛ لم تُحذف أي بيانات", Toast.LENGTH_LONG).show()
+            return
+        }
+        val matches = profilesForLocation(location, profiles)
+        when {
+            matches.size == 1 -> {
+                activateSavedProfile(matches.first())
+                Toast.makeText(
+                    this,
+                    "تم اختيار ملف ${location.arabicName}. اضغط اتصال للبدء.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+            matches.size > 1 -> {
+                val labels = matches.map {
+                    (if (it.id == activeProfileId) "✓ " else "") + it.name
+                }.toTypedArray()
+                AlertDialog.Builder(this)
+                    .setTitle("اختر ملف ${location.arabicName}")
+                    .setItems(labels) { _, which -> activateSavedProfile(matches[which]) }
+                    .setNegativeButton("إلغاء", null)
+                    .show()
+            }
+            else -> {
+                AlertDialog.Builder(this)
+                    .setTitle("${location.flag} ${location.arabicName}")
+                    .setMessage(
+                        "لا يوجد ملف اتصال محفوظ مصنّف لهذه الدولة. استورد ملف WireGuard من حساب Proton أولاً. " +
+                            "اسم الدولة تصنيف للملف فقط؛ لا يثبت موقع الخادم. تحقّق من Endpoint وعنوان IP بعد الاتصال."
+                    )
+                    .setPositiveButton("استيراد ملف لهذه الدولة") { _, _ ->
+                        if (allowProfileImport()) {
+                            pendingImportName = location.arabicName
+                            chooseConfig()
+                        }
+                    }
+                    .setNeutralButton("فتح بوابة Proton") { _, _ ->
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://account.protonvpn.com")))
+                        } catch (_: Exception) {
+                            Toast.makeText(this, "تعذّر فتح بوابة Proton", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    .setNegativeButton("إلغاء", null)
+                    .show()
+            }
+        }
+    }
+
+    /**
+     * Interactive selector for the ten documented Proton VPN Free country locations.
+     * A country selects only a locally saved profile whose user-assigned name matches it.
+     * No server is fabricated and the label is not treated as proof of the exit location.
+     */
     private fun buildProtonFreeLocationsCard(): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(0xFF0C2034.toInt(), 18, 0xFF25445F.toInt())
             setPadding(dp(14), dp(13), dp(14), dp(14))
         }
-        val locations = listOf(
-            "🇳🇱" to "هولندا", "🇯🇵" to "اليابان",
-            "🇷🇴" to "رومانيا", "🇵🇱" to "بولندا",
-            "🇳🇴" to "النرويج", "🇨🇭" to "سويسرا",
-            "🇸🇬" to "سنغافورة", "🇲🇽" to "المكسيك",
-            "🇨🇦" to "كندا", "🇺🇸" to "الولايات المتحدة"
-        )
-        locations.chunked(2).forEach { pair ->
+        val savedProfiles = try {
+            ProfileVault.list(this)
+        } catch (_: Exception) {
+            null
+        }
+        protonFreeLocations.chunked(2).forEach { pair ->
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 layoutDirection = View.LAYOUT_DIRECTION_RTL
             }
             pair.forEachIndexed { index, location ->
+                val matching = savedProfiles?.let { profilesForLocation(location, it) }
+                val status = when {
+                    matching == null -> "تعذّرت قراءة الملفات"
+                    matching.isEmpty() -> "إضافة ملف"
+                    matching.size == 1 -> "ملف محفوظ"
+                    else -> "${matching.size} ملفات محفوظة"
+                }
                 val item = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    background = rounded(0xFF10263C.toInt(), 12, 0xFF203F5A.toInt())
-                    setPadding(dp(9), dp(10), dp(9), dp(10))
+                    background = rounded(
+                        if (matching.isNullOrEmpty()) 0xFF10263C.toInt() else 0xFF12364A.toInt(),
+                        12,
+                        if (matching.isNullOrEmpty()) 0xFF203F5A.toInt() else 0xFF347A91.toInt()
+                    )
+                    setPadding(dp(9), dp(8), dp(9), dp(8))
                     isClickable = true
                     isFocusable = true
-                    addView(makeText(location.first, 17, silver, true))
+                    addView(makeText(location.flag, 19, silver, true))
                     val labels = LinearLayout(this@MainActivity).apply {
                         orientation = LinearLayout.VERTICAL
                         setPadding(dp(7), 0, 0, 0)
-                        addView(makeText(location.second, 11, silver, true))
-                        addView(makeText("إضافة ملف", 8, cyan, false).apply {
+                        addView(makeText(location.arabicName, 11, silver, true))
+                        addView(makeText(status, 8, if (matching.isNullOrEmpty()) muted else cyan, false).apply {
                             setPadding(0, dp(2), 0, 0)
                         })
                     }
                     addView(labels)
-                    setOnClickListener {
-                        if (allowProfileImport()) {
-                            pendingImportName = location.second
-                            chooseConfig()
-                        }
-                    }
+                    setOnClickListener { chooseProtonLocation(location) }
+                    contentDescription = "${location.arabicName}: $status"
                 }
-                row.addView(item, LinearLayout.LayoutParams(0, dp(43), 1f))
+                row.addView(item, LinearLayout.LayoutParams(0, dp(49), 1f))
                 if (index == 0) row.addView(View(this), LinearLayout.LayoutParams(dp(7), 1))
             }
             card.addView(row, matchWrap().apply { topMargin = dp(6) })
         }
         card.addView(
             makeText(
-                "اضغط على الدولة لإضافة ملف WireGuard محفوظ لها. يجب أن تنشئ الملف بنفسك من حساب Proton وتتحقق من موقع الخادم؛ الضغط على الدولة لا ينشئ خادماً ولا يفرض موقع خروج. Proton Free يطبق قيود اختيار وتبديل الخوادم، وقد يختار الموقع التالي عشوائياً.",
+                "اضغط على دولة لاختيار ملفها المحفوظ. إذا لم يكن لها ملف، يمكنك استيراده من Proton. " +
+                    "Proton Free يتحكم بتعيين الخادم وقد لا يتيح اختيار كل دولة يدوياً؛ اسم الملف لا يضمن موقع الخروج.",
                 10, 0xFFFFC77A.toInt(), false
             ).apply { setPadding(0, dp(12), 0, dp(10)) },
             matchWrap()
         )
         val portal = TextView(this).apply {
-            text = "فتح بوابة Proton لإنشاء ملف WireGuard"
+            text = "فتح بوابة Proton لإدارة ملفات WireGuard"
             textSize = 11f
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
             setTextColor(cyan)
@@ -1335,6 +1439,7 @@ class MainActivity : Activity() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         }
         startActivityForResult(intent, pickConfig)
     }
@@ -1395,6 +1500,65 @@ class MainActivity : Activity() {
             }
         }
     }
+
+    private fun parseAndSaveConfigFiles(uris: List<Uri>) {
+        if (!allowProfileImport() || uris.isEmpty()) return
+        if (uris.size > 20) {
+            Toast.makeText(this, "يمكن استيراد 20 ملفاً كحد أقصى في الدفعة الواحدة", Toast.LENGTH_LONG).show()
+            return
+        }
+        configState.text = "جارٍ فحص ملفات الاتصال محلياً…"
+        configState.setTextColor(muted)
+        executor.execute {
+            try {
+                val entries = uris.mapIndexed { index, uri ->
+                    val parsed = parseConfig(uri)
+                    require(parsed.getPeers().isNotEmpty()) { "Invalid WireGuard profile" }
+                    val displayName = queryDisplayName(uri)
+                    val cleanName = displayName.substringBeforeLast('.', displayName)
+                        .replace("/", "_").replace("\\", "_").trim().take(40)
+                        .ifBlank { "اتصال " + (index + 1) }
+                    cleanName to parsed.toWgQuickString()
+                }
+                runOnUiThread {
+                    try {
+                        if (!allowProfileImport()) return@runOnUiThread
+                        val saved = ProfileVault.saveMany(this, entries)
+                        val selected = saved.first()
+                        activeProfileId = selected.id
+                        pendingConfig = Config.parse(ByteArrayInputStream(selected.configText.toByteArray(Charsets.UTF_8)))
+                        pendingImportName = null
+                        configState.text = saved.size.toString() + " ملفات محفوظة ومشفّرة"
+                        configState.setTextColor(cyan)
+                        handshakeState.text = "جاهز بعد اختيار الدولة"
+                        handshakeState.setTextColor(muted)
+                        refreshActions()
+                        refreshNetworkDiagnostics()
+                        Toast.makeText(this, "تم استيراد " + saved.size + " ملفات وحفظها مشفّرة", Toast.LENGTH_LONG).show()
+                    } catch (_: Exception) {
+                        pendingImportName = null
+                        Toast.makeText(this, "فشل حفظ الدفعة؛ لم تُعتمد أي ملفات جديدة", Toast.LENGTH_LONG).show()
+                    }
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    pendingImportName = null
+                    showImportFailure("تعذّر استيراد الدفعة: يوجد ملف غير صالح أو تجاوزت الملفات حدود التخزين. لم تُحفظ الدفعة.")
+                }
+            }
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0) return cursor.getString(index) ?: "اتصال"
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/') ?: "اتصال"
+    }
+
 
     private fun parseAndApplyQrText(qrText: String) {
         configState.text = "جارٍ تحليل رمز QR محلياً…"
@@ -1665,14 +1829,26 @@ class MainActivity : Activity() {
             if (requestCode == pickConfig) pendingImportName = null
             return
         }
-        val uri = data?.data ?: run {
-            if (requestCode == pickConfig) pendingImportName = null
+        if (requestCode == pickConfig) {
+            val uris = buildList {
+                data?.data?.let(::add)
+                val clip = data?.clipData
+                if (clip != null) {
+                    for (index in 0 until clip.itemCount) {
+                        val itemUri = clip.getItemAt(index).uri
+                        if (itemUri != null && !contains(itemUri)) add(itemUri)
+                    }
+                }
+            }
+            when (uris.size) {
+                0 -> pendingImportName = null
+                1 -> parseAndApplyConfigFile(uris.first())
+                else -> parseAndSaveConfigFiles(uris)
+            }
             return
         }
-        when (requestCode) {
-            pickConfig -> parseAndApplyConfigFile(uri)
-            pickQrImage -> parseAndApplyQrImage(uri)
-        }
+        val uri = data?.data ?: return
+        if (requestCode == pickQrImage) parseAndApplyQrImage(uri)
     }
 
     override fun onDestroy() {

@@ -59,6 +59,33 @@ internal object ProfileVault {
 
     @Synchronized
     @Throws(Exception::class)
+    fun saveMany(context: Context, entries: List<Pair<String, String>>): List<Profile> {
+        if (entries.isEmpty() || entries.size > MAX_PROFILES) throw IOException("Invalid import batch size")
+        val existing = readAll(context)
+        if (existing.size + entries.size > MAX_PROFILES) throw IOException("Import exceeds 20 profiles")
+        val names = HashSet<String>()
+        val additions = entries.map { (rawName, configText) ->
+            val name = rawName.trim().take(40)
+            val bytes = configText.toByteArray(Charsets.UTF_8)
+            if (name.isEmpty() || bytes.isEmpty() || bytes.size > MAX_PROFILE_BYTES) {
+                throw IOException("Invalid profile name or configuration size")
+            }
+            if (!names.add(name.lowercase(java.util.Locale.ROOT))) throw IOException("Duplicate names in import batch")
+            Profile(UUID.randomUUID().toString(), name, configText)
+        }
+        val combined = existing + additions
+        val total = combined.sumOf { it.configText.toByteArray(Charsets.UTF_8).size }
+        if (total > MAX_TOTAL_BYTES) throw IOException("Profile vault exceeds 2 MiB")
+        writeAll(context, combined)
+        if (!context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString("active_profile_id", additions.first().id).commit()) {
+            throw IOException("Unable to persist active profile after batch import")
+        }
+        return additions
+    }
+
+    @Synchronized
+    @Throws(Exception::class)
     fun setActive(context: Context, id: String) {
         if (readAll(context).none { it.id == id }) throw IOException("Unknown profile")
         if (!context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
