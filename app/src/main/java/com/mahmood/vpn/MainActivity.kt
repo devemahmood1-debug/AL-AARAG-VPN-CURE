@@ -333,6 +333,8 @@ class MainActivity : Activity() {
         page.addView(buildSpeedDashboard(), matchWrap().apply { topMargin = dp(18) })
         page.addView(makeSectionTitle("ملف الاتصال", "PROFILE"), matchWrap().apply { topMargin = dp(23) })
         page.addView(buildConfigCard(), matchWrap().apply { topMargin = dp(10) })
+        page.addView(makeSectionTitle("مواقع Proton المجانية", "10 FREE LOCATIONS"), matchWrap().apply { topMargin = dp(18) })
+        page.addView(buildProtonFreeLocationsCard(), matchWrap().apply { topMargin = dp(10) })
         page.addView(buildQrActions(), matchWrap().apply { topMargin = dp(9) })
         page.addView(makeSectionTitle("تشخيص الشبكة", "NETWORK HEALTH"), matchWrap().apply { topMargin = dp(22) })
         page.addView(buildNetworkDiagnostics(), matchWrap().apply { topMargin = dp(10) })
@@ -815,6 +817,74 @@ class MainActivity : Activity() {
         card.addView(details, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
         card.addView(makeText("استيراد", 11, cyan, true))
+        return card
+    }
+
+    /**
+     * Informational catalog of Proton VPN Free locations.
+     * This is not a server selector: Proton controls free-server assignment and
+     * the imported WireGuard profile remains the only source of connection data.
+     */
+    private fun buildProtonFreeLocationsCard(): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(0xFF0C2034.toInt(), 18, 0xFF25445F.toInt())
+            setPadding(dp(14), dp(13), dp(14), dp(14))
+        }
+        val locations = listOf(
+            "🇳🇱" to "هولندا", "🇯🇵" to "اليابان",
+            "🇷🇴" to "رومانيا", "🇵🇱" to "بولندا",
+            "🇳🇴" to "النرويج", "🇨🇭" to "سويسرا",
+            "🇸🇬" to "سنغافورة", "🇲🇽" to "المكسيك",
+            "🇨🇦" to "كندا", "🇺🇸" to "الولايات المتحدة"
+        )
+        locations.chunked(2).forEach { pair ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutDirection = View.LAYOUT_DIRECTION_RTL
+            }
+            pair.forEachIndexed { index, location ->
+                val item = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = rounded(0xFF10263C.toInt(), 12, 0xFF203F5A.toInt())
+                    setPadding(dp(9), dp(10), dp(9), dp(10))
+                    addView(makeText(location.first, 17, silver, true))
+                    addView(makeText(location.second, 11, silver, true).apply {
+                        setPadding(dp(7), 0, 0, 0)
+                    })
+                }
+                row.addView(item, LinearLayout.LayoutParams(0, dp(43), 1f))
+                if (index == 0) row.addView(View(this), LinearLayout.LayoutParams(dp(7), 1))
+            }
+            card.addView(row, matchWrap().apply { topMargin = dp(6) })
+        }
+        card.addView(
+            makeText(
+                "هذه مواقع خطة Proton Free وليست خوادم مضمونة للاختيار اليدوي. Proton قد يعيّن خادماً عشوائياً ويطبق مهلة عند تغيير الخادم. التطبيق لا ينشئ اتصالاً لدولة بمجرد الضغط عليها؛ الاتصال الفعلي يتطلب ملف WireGuard صالحاً من حسابك.",
+                10, 0xFFFFC77A.toInt(), false
+            ).apply { setPadding(0, dp(12), 0, dp(10)) },
+            matchWrap()
+        )
+        val portal = TextView(this).apply {
+            text = "فتح بوابة Proton لإنشاء ملف WireGuard"
+            textSize = 11f
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            setTextColor(cyan)
+            gravity = Gravity.CENTER
+            minimumHeight = dp(44)
+            background = rounded(0xFF102D47.toInt(), 12, 0xFF2B597B.toInt())
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://account.protonvpn.com")))
+                } catch (_: Exception) {
+                    Toast.makeText(this@MainActivity, "تعذّر فتح بوابة Proton", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        card.addView(portal, matchWrap())
         return card
     }
 
