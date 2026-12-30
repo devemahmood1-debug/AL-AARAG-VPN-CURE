@@ -7,7 +7,6 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -2598,6 +2597,10 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        pendingBackupBytes?.fill(0)
+        pendingBackupBytes = null
+        pendingRestorePassphrase?.fill('\\u0000')
+        pendingRestorePassphrase = null
         handler.removeCallbacks(handshakePoll)
         if (VpnRuntime.stateListener === tunnelStateListener) {
             VpnRuntime.stateListener = null
