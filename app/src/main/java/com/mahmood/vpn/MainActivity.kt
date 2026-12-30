@@ -3,6 +3,7 @@ package com.mahmood.vpn
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -18,10 +19,12 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.net.VpnService
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -54,6 +57,8 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.FilterInputStream
 import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.EnumMap
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -70,6 +75,9 @@ private const val TAB_HOME = 0
 private const val TAB_COUNTRIES = 1
 private const val TAB_PROFILES = 2
 private const val TAB_DIAGNOSTICS = 3
+private const val TAB_SECURITY = 4
+private const val APP_LOCK_REQUEST = 4108
+private const val SECURITY_PREFERENCES = "mahmood_vpn_security_v1"
 
 private class ConfigTooLargeException : IOException()
 private class InvalidQrPayloadException : IOException()
@@ -141,6 +149,10 @@ class MainActivity : Activity() {
     private val tabViews = mutableMapOf<Int, View>()
     private val bottomNavEntries = mutableListOf<BottomNavEntry>()
     private var currentTab = TAB_HOME
+    private var autoReconnectCallback: ConnectivityManager.NetworkCallback? = null
+    private var baselineIpv4: String? = null
+    private var baselineIpv6: String? = null
+    private var ipCheckStatus: TextView? = null
     private lateinit var homeProfileNameText: TextView
     private lateinit var homeProfileStatusText: TextView
 
@@ -195,6 +207,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         VpnRuntime.attach(applicationContext)
+        if (isAppLockEnabled() && !requestAppUnlock()) return
         window.statusBarColor = backgroundColor
         window.navigationBarColor = backgroundColor
         window.decorView.systemUiVisibility = 0
@@ -211,6 +224,7 @@ class MainActivity : Activity() {
         }
         if (::shieldView.isInitialized) shieldView.resumeAnimation()
         if (VpnRuntime.isUp && ::handshakeState.isInitialized) scheduleHandshakeCheck()
+        registerAutoReconnectMonitor()
     }
 
     private fun buildWelcomeScreen() {
@@ -325,6 +339,7 @@ class MainActivity : Activity() {
             VpnRuntime.stateListener = null
         }
         handler.removeCallbacks(handshakePoll)
+        unregisterAutoReconnectMonitor()
         if (::shieldView.isInitialized) shieldView.pauseAnimation()
         super.onPause()
     }
@@ -352,6 +367,7 @@ class MainActivity : Activity() {
         tabViews[TAB_COUNTRIES] = buildLocationsPage()
         tabViews[TAB_PROFILES] = buildProfilesPage()
         tabViews[TAB_DIAGNOSTICS] = buildDiagnosticsPage()
+        tabViews[TAB_SECURITY] = buildSecurityPage()
 
         showTab(TAB_HOME)
         restoreSavedConfiguration()
@@ -519,7 +535,8 @@ class MainActivity : Activity() {
             Triple(TAB_HOME,"الرئيسية",R.drawable.ic_nav_home),
             Triple(TAB_COUNTRIES,"الدول",R.drawable.ic_nav_globe),
             Triple(TAB_PROFILES,"ملفاتي",R.drawable.ic_nav_profiles),
-            Triple(TAB_DIAGNOSTICS,"الأداء",R.drawable.ic_nav_activity)
+            Triple(TAB_DIAGNOSTICS,"الأداء",R.drawable.ic_nav_activity),
+            Triple(TAB_SECURITY,"الأمان",R.drawable.ic_nav_security)
         )
         tabs.forEach { (tab,labelText,iconRes) ->
             val item = LinearLayout(this).apply {
@@ -564,6 +581,7 @@ class MainActivity : Activity() {
                 TAB_COUNTRIES -> buildLocationsPage()
                 TAB_PROFILES -> buildProfilesPage()
                 TAB_DIAGNOSTICS -> buildDiagnosticsPage()
+                TAB_SECURITY -> buildSecurityPage()
                 else -> buildHomePage()
             }
         }
@@ -2489,6 +2507,10 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
 
+        if (requestCode == APP_LOCK_REQUEST) {
+            if (resultCode == RESULT_OK) buildScreen() else finish()
+            return
+        }
         val scanResult = IntentIntegrator.parseActivityResult(requestCode, resultCode, data)
         if (scanResult != null) {
             val contents = scanResult.contents
@@ -2557,6 +2579,249 @@ class MainActivity : Activity() {
         executor.shutdown()
         speedTestExecutor.shutdownNow()
         super.onDestroy()
+    }
+
+
+    private fun buildSecurityPage(): View {
+        val (scroll, page) = createPage()
+        page.addView(buildPageHeading("مركز الأمان", "حماية الجهاز والنفق — بإعدادات قابلة للتحقق."), matchWrap())
+        page.addView(makeSecurityCard("قفل التطبيق",
+            if (isAppLockEnabled()) "مفعّل • يعتمد على قفل شاشة Android" else "متوقف • فعّله لحماية فتح التطبيق",
+            "تفعيل / إيقاف") { toggleAppLock() }, matchWrap().apply { topMargin = dp(16) })
+        page.addView(makeSecurityCard("إعادة الاتصال بعد تبديل الشبكة",
+            if (isAutoReconnectEnabled()) "مفعّلة أثناء بقاء التطبيق في الذاكرة" else "متوقفة",
+            "تغيير") { toggleAutoReconnect() }, matchWrap().apply { topMargin = dp(9) })
+        page.addView(makeSecurityCard("Always-on VPN و Lockdown",
+            "إعدادات النظام هي التي تفرض منع المرور خارج VPN. لا يستطيع التطبيق تفعيل Lockdown بصمت.",
+            "فتح إعدادات VPN") { openSystemVpnSettings() }, matchWrap().apply { topMargin = dp(9) })
+
+        val ipCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(0xFF102536.toInt(), 18, 0xFF31566A.toInt())
+            setPadding(dp(15), dp(14), dp(15), dp(14))
+        }
+        ipCard.addView(makeText("مقارنة عنوان الخروج", 14, silver, true), matchWrap())
+        ipCard.addView(makeText(
+            "سجّل عنوانك قبل VPN ثم افحصه بعد الاتصال. هذه مقارنة IP عام فقط وليست اختبار DNS leak كاملاً.",
+            10, muted, false
+        ).apply { setPadding(0, dp(6), 0, dp(10)) }, matchWrap())
+        ipCheckStatus = makeText("لم تُجرَ مقارنة بعد.", 10, 0xFFB8D7D9.toInt(), true)
+        ipCard.addView(ipCheckStatus!!, matchWrap())
+        val buttons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        buttons.addView(makeSecurityAction("تسجيل الأساس") { captureBaselineIp() },
+            LinearLayout.LayoutParams(0, dp(45), 1f))
+        buttons.addView(View(this), LinearLayout.LayoutParams(dp(8), 1))
+        buttons.addView(makeSecurityAction("فحص الآن") { compareExitIp() },
+            LinearLayout.LayoutParams(0, dp(45), 1f))
+        ipCard.addView(buttons, matchWrap().apply { topMargin = dp(10) })
+        page.addView(ipCard, matchWrap().apply { topMargin = dp(12) })
+        page.addView(makeSecurityCard("التوجيه و DNS و MTU",
+            "عرض إعدادات الملف لا يثبت عدم وجود تسرب. راجع صفحة الأداء للتفاصيل.",
+            "فتح التشخيص") { showTab(TAB_DIAGNOSTICS) }, matchWrap().apply { topMargin = dp(9) })
+        page.addView(makeText(
+            "Kill Switch النهائي: فعّل Always-on VPN لهذا التطبيق ثم خيار Android «Block connections without VPN». تحقّق منه يدوياً في إعدادات النظام.",
+            10, 0xFFE7C98E.toInt(), false
+        ).apply { setPadding(dp(4), dp(14), dp(4), 0) }, matchWrap())
+        return scroll
+    }
+
+    private fun makeSecurityCard(title: String, description: String, actionLabel: String, action: () -> Unit): View {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            background = rounded(0xFF0D2030.toInt(), 16, 0xFF29485C.toInt())
+            setPadding(dp(13), dp(12), dp(13), dp(12))
+            val copy = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(makeText(title, 12, silver, true))
+                addView(makeText(description, 9, muted, false).apply { setPadding(0, dp(4), 0, 0) })
+            }
+            addView(copy, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(makeText(actionLabel, 9, cyan, true).apply {
+                gravity = Gravity.CENTER
+                background = rounded(0xFF153342.toInt(), 10, 0xFF376574.toInt())
+                setPadding(dp(9), dp(9), dp(9), dp(9))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { action() }
+            })
+        }
+    }
+
+    private fun makeSecurityAction(label: String, action: () -> Unit): View =
+        makeText(label, 10, cyan, true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(0xFF153342.toInt(), 11, 0xFF376574.toInt())
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { action() }
+        }
+
+    private fun securityPrefs() = getSharedPreferences(SECURITY_PREFERENCES, Context.MODE_PRIVATE)
+    private fun isAppLockEnabled() = securityPrefs().getBoolean("app_lock", false)
+    private fun isAutoReconnectEnabled() = securityPrefs().getBoolean("auto_reconnect", false)
+
+    private fun requestAppUnlock(): Boolean {
+        val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        if (!keyguard.isDeviceSecure) {
+            securityPrefs().edit().putBoolean("app_lock", false).apply()
+            Toast.makeText(this, "قفل الشاشة غير مضبوط؛ أوقفنا قفل التطبيق بأمان.", Toast.LENGTH_LONG).show()
+            return true
+        }
+        val intent = keyguard.createConfirmDeviceCredentialIntent(
+            "فتح MAHMOOD VPN", "أكد هويتك للوصول إلى ملفات الاتصال."
+        )
+        if (intent == null) {
+            Toast.makeText(this, "تعذّر فتح تحقق قفل الجهاز؛ لم نعرض بيانات التطبيق.", Toast.LENGTH_LONG).show()
+            finish()
+            return false
+        }
+        startActivityForResult(intent, APP_LOCK_REQUEST)
+        return false
+    }
+
+    private fun toggleAppLock() {
+        if (isAppLockEnabled()) {
+            securityPrefs().edit().putBoolean("app_lock", false).apply()
+            refreshSecurityTab()
+            Toast.makeText(this, "تم إيقاف قفل التطبيق.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        if (!keyguard.isDeviceSecure) {
+            AlertDialog.Builder(this).setTitle("قفل الشاشة مطلوب")
+                .setMessage("اضبط PIN أو كلمة مرور أو بصمة من إعدادات Android أولاً.")
+                .setPositiveButton("إعدادات الأمان") { _, _ ->
+                    startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
+                }.setNegativeButton("إلغاء", null).show()
+            return
+        }
+        securityPrefs().edit().putBoolean("app_lock", true).apply()
+        refreshSecurityTab()
+        Toast.makeText(this, "سيُطلب تحقق الجهاز عند فتح التطبيق في المرة القادمة.", Toast.LENGTH_LONG).show()
+    }
+
+    private fun toggleAutoReconnect() {
+        val enabled = !isAutoReconnectEnabled()
+        securityPrefs().edit().putBoolean("auto_reconnect", enabled).apply()
+        if (enabled) registerAutoReconnectMonitor() else unregisterAutoReconnectMonitor()
+        refreshSecurityTab()
+        Toast.makeText(this,
+            if (enabled) "إعادة الاتصال مفعّلة عند رصد شبكة صالحة أثناء فتح التطبيق."
+            else "تم إيقاف إعادة الاتصال التلقائي.", Toast.LENGTH_LONG).show()
+    }
+
+    private fun refreshSecurityTab() {
+        if (::tabContentHost.isInitialized && currentTab == TAB_SECURITY) showTab(TAB_SECURITY, true)
+    }
+
+    private fun openSystemVpnSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
+        } catch (_: Exception) {
+            try { startActivity(Intent(Settings.ACTION_SETTINGS)) } catch (_: Exception) {
+                Toast.makeText(this, "تعذّر فتح إعدادات Android.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun registerAutoReconnectMonitor() {
+        if (autoReconnectCallback != null || !isAutoReconnectEnabled()) return
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val caps = manager.getNetworkCapabilities(network) ?: return
+                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
+                handler.postDelayed({
+                    if (isAutoReconnectEnabled() && !VpnRuntime.isUp && !isStarting &&
+                        !isDisconnecting && pendingConfig != null) startTunnel()
+                }, 1400L)
+            }
+        }
+        try {
+            manager.registerDefaultNetworkCallback(callback)
+            autoReconnectCallback = callback
+        } catch (_: Exception) {
+            autoReconnectCallback = null
+        }
+    }
+
+    private fun unregisterAutoReconnectMonitor() {
+        val callback = autoReconnectCallback ?: return
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        runCatching { manager.unregisterNetworkCallback(callback) }
+        autoReconnectCallback = null
+    }
+
+    private fun fetchPublicIp(ipv6: Boolean): String {
+        val endpoint = if (ipv6) "https://api6.ipify.org" else "https://api.ipify.org"
+        val connection = URL(endpoint).openConnection() as HttpURLConnection
+        connection.connectTimeout = 6500
+        connection.readTimeout = 6500
+        connection.requestMethod = "GET"
+        return try {
+            val value = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText().trim() }
+            require(value.length in 2..64 && value.none { it.isWhitespace() })
+            value
+        } finally { connection.disconnect() }
+    }
+
+    private fun captureBaselineIp() {
+        if (VpnRuntime.isUp) {
+            ipCheckStatus?.text = "افصل VPN أولاً لتسجيل عنوان الشبكة الأساسية."
+            return
+        }
+        ipCheckStatus?.text = "جارٍ جلب عنوان الشبكة الأساسية…"
+        executor.execute {
+            val v4 = runCatching { fetchPublicIp(false) }.getOrNull()
+            val v6 = runCatching { fetchPublicIp(true) }.getOrNull()
+            runOnUiThread {
+                baselineIpv4 = v4
+                baselineIpv6 = v6
+                ipCheckStatus?.text = if (v4 == null && v6 == null)
+                    "تعذّر جلب عنوان IP. افحص الإنترنت وحاول مجدداً."
+                else "تم تسجيل الأساس مؤقتاً: IPv4 " + (v4 ?: "غير متاح") +
+                    " • IPv6 " + (v6 ?: "غير متاح")
+            }
+        }
+    }
+
+    private fun compareExitIp() {
+        if (!VpnRuntime.isUp) {
+            ipCheckStatus?.text = "اتصل عبر VPN أولاً ثم نفّذ المقارنة."
+            return
+        }
+        if (baselineIpv4 == null && baselineIpv6 == null) {
+            ipCheckStatus?.text = "سجّل عنوان الشبكة الأساسية قبل الاتصال أولاً."
+            return
+        }
+        ipCheckStatus?.text = "جارٍ فحص عنوان الخروج عبر النفق…"
+        executor.execute {
+            val v4 = runCatching { fetchPublicIp(false) }.getOrNull()
+            val v6 = runCatching { fetchPublicIp(true) }.getOrNull()
+            runOnUiThread {
+                val v4Text = when {
+                    baselineIpv4 == null && v4 == null -> "IPv4 غير متاح"
+                    baselineIpv4 == null -> "IPv4 متاح الآن؛ لا يوجد أساس للمقارنة"
+                    v4 == null -> "تعذّر فحص IPv4"
+                    v4 == baselineIpv4 -> "تحذير: IPv4 لم يتغير عن الأساس"
+                    else -> "IPv4 تغيّر عن الأساس"
+                }
+                val v6Text = when {
+                    baselineIpv6 == null && v6 == null -> "IPv6 غير متاح"
+                    baselineIpv6 == null -> "IPv6 متاح الآن؛ لا يوجد أساس للمقارنة"
+                    v6 == null -> "IPv6 غير متاح عبر الاختبار"
+                    v6 == baselineIpv6 -> "تحذير: IPv6 لم يتغير عن الأساس"
+                    else -> "IPv6 تغيّر عن الأساس"
+                }
+                ipCheckStatus?.text = v4Text + " • " + v6Text + ". مقارنة IP وليست شهادة منع تسرب."
+            }
+        }
     }
 
     private fun makeText(value: String, size: Int, color: Int, bold: Boolean): TextView {
