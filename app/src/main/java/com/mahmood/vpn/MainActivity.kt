@@ -77,6 +77,7 @@ private const val TAB_PROFILES = 2
 private const val TAB_DIAGNOSTICS = 3
 private const val TAB_SECURITY = 4
 private const val APP_LOCK_REQUEST = 4108
+private const val APP_LOCK_BACKGROUND_TIMEOUT_MS = 30_000L
 private const val EXPORT_BACKUP_REQUEST = 4110
 private const val RESTORE_BACKUP_REQUEST = 4111
 private const val SECURITY_PREFERENCES = "mahmood_vpn_security_v1"
@@ -199,6 +200,9 @@ class MainActivity : Activity() {
     private var isStarting = false
     private var isDisconnecting = false
     private var isProfileEditInProgress = false
+    private var hasEnteredApp = false
+    private var isUnlockPromptActive = false
+    private var backgroundedAtMs: Long? = null
     private var isUp = false
 
     private val pickConfig = 4102
@@ -224,6 +228,15 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (isUnlockPromptActive) return
+        val backgroundedAt = backgroundedAtMs
+        if (hasEnteredApp && isAppLockEnabled() && backgroundedAt != null &&
+            SystemClock.elapsedRealtime() - backgroundedAt >= APP_LOCK_BACKGROUND_TIMEOUT_MS) {
+            backgroundedAtMs = null
+            if (!requestAppUnlock()) return
+        } else {
+            backgroundedAtMs = null
+        }
         VpnRuntime.stateListener = tunnelStateListener
         if (::tunnelState.isInitialized) {
             applyTunnelState(if (VpnRuntime.isUp) Tunnel.State.UP else Tunnel.State.DOWN)
@@ -341,6 +354,9 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        if (hasEnteredApp && isAppLockEnabled() && !isUnlockPromptActive) {
+            backgroundedAtMs = SystemClock.elapsedRealtime()
+        }
         if (VpnRuntime.stateListener === tunnelStateListener) {
             VpnRuntime.stateListener = null
         }
@@ -351,6 +367,7 @@ class MainActivity : Activity() {
     }
 
     private fun buildScreen() {
+        hasEnteredApp = true
         window.statusBarColor = backgroundColor
         window.navigationBarColor = backgroundColor
         window.decorView.systemUiVisibility = 0
@@ -2553,7 +2570,13 @@ class MainActivity : Activity() {
             return
         }
         if (requestCode == APP_LOCK_REQUEST) {
-            if (resultCode == RESULT_OK) buildScreen() else finish()
+            isUnlockPromptActive = false
+            if (resultCode == RESULT_OK) {
+                backgroundedAtMs = null
+                if (!hasEnteredApp) buildScreen()
+            } else {
+                finish()
+            }
             return
         }
         val scanResult = IntentIntegrator.parseActivityResult(requestCode, resultCode, data)
@@ -2635,7 +2658,7 @@ class MainActivity : Activity() {
         val (scroll, page) = createPage()
         page.addView(buildPageHeading("مركز الأمان", "حماية الجهاز والنفق — بإعدادات قابلة للتحقق."), matchWrap())
         page.addView(makeSecurityCard("قفل التطبيق",
-            if (isAppLockEnabled()) "مفعّل • يعتمد على قفل شاشة Android" else "متوقف • فعّله لحماية فتح التطبيق",
+            if (isAppLockEnabled()) "مفعّل • تحقق عند التشغيل وبعد 30 ثانية بالخلفية" else "متوقف • فعّله لحماية فتح التطبيق",
             "تفعيل / إيقاف") { toggleAppLock() }, matchWrap().apply { topMargin = dp(16) })
         page.addView(makeSecurityCard("إعادة الاتصال بعد تبديل الشبكة",
             if (isAutoReconnectEnabled()) "مفعّلة أثناء بقاء التطبيق في الذاكرة" else "متوقفة",
@@ -2746,7 +2769,14 @@ class MainActivity : Activity() {
             finish()
             return false
         }
-        startActivityForResult(intent, APP_LOCK_REQUEST)
+        isUnlockPromptActive = true
+        try {
+            startActivityForResult(intent, APP_LOCK_REQUEST)
+        } catch (_: Exception) {
+            isUnlockPromptActive = false
+            Toast.makeText(this, "تعذّر فتح شاشة التحقق.", Toast.LENGTH_LONG).show()
+            finish()
+        }
         return false
     }
 
@@ -2768,7 +2798,7 @@ class MainActivity : Activity() {
         }
         securityPrefs().edit().putBoolean("app_lock", true).apply()
         refreshSecurityTab()
-        Toast.makeText(this, "سيُطلب تحقق الجهاز عند فتح التطبيق في المرة القادمة.", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "سيُطلب تحقق الجهاز عند التشغيل أو بعد مرور 30 ثانية في الخلفية.", Toast.LENGTH_LONG).show()
     }
 
     private fun toggleAutoReconnect() {
