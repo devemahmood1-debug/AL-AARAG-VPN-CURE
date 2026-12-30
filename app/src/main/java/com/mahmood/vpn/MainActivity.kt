@@ -1173,6 +1173,16 @@ class MainActivity : Activity() {
     }
 
     private fun chooseProtonLocation(location: ProtonLocation) {
+        if (isUp || isStarting || isDisconnecting || VpnRuntime.isUp) {
+            val current = activeProtonLocation()
+            val message = if (current?.countryCode == location.countryCode) {
+                "أنت متصل بالفعل عبر ملف ${location.arabicName}."
+            } else {
+                "افصل اتصال VPN الحالي أولاً قبل اختيار دولة أخرى."
+            }
+            Toast.makeText(this,message,Toast.LENGTH_LONG).show()
+            return
+        }
         if (!allowProfileImport()) return
         val profiles = try {
             ProfileVault.list(this)
