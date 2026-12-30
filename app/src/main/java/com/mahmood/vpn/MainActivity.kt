@@ -3180,7 +3180,7 @@ class MainActivity : Activity() {
 
     private fun restoreEncryptedBackup(uri: Uri, passphrase: CharArray) {
         if (isProfileEditInProgress || VpnRuntime.isUp || isStarting || isDisconnecting) {
-            passphrase.fill('\\u0000')
+            passphrase.fill('\u0000')
             Toast.makeText(this, "اقطع اتصال VPN وانتظر انتهاء أي تعديل قبل الاستعادة.", Toast.LENGTH_LONG).show()
             return
         }
