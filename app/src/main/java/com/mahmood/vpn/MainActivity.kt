@@ -1053,7 +1053,7 @@ class MainActivity : Activity() {
         card.addView(
             makeText(
                 "اختر دولة لإضافة إعدادها بصورة QR أو بلصق النص. يُحفظ الإعداد مشفّراً على جهازك. " +
-                    "توفر الدول يعتمد على حساب Proton؛ تحقّق من موقع IP بعد الاتصال.",
+                    "توفر الدول يعتمد على حساب Proton؛ اسم الدولة لا يثبت موقع الخروج. تحقّق من IP.",
                 10, 0xFFE7C98E.toInt(), false
             ).apply { setPadding(0, dp(12), 0, dp(10)) },
             matchWrap()
@@ -1121,7 +1121,7 @@ class MainActivity : Activity() {
         notice.addView(makeText("تنبيه أمني مهم", 12, 0xFFF0BCC3.toInt(), true))
         notice.addView(
             makeText(
-                "نجاح تشغيل النفق أو رصد مصافحة WireGuard لا يثبت هوية الخادم. تكامل CYBER والتوثيق الأصلي غير مفعّلين في هذه النسخة.",
+                "حالة النفق لا تثبت هوية الخادم أو موقع IP. تكامل CYBER غير مفعّل في هذا الإصدار.",
                 10, 0xFFC0B1B8.toInt(), false
             ).apply { setPadding(0, dp(7), 0, 0) },
             matchWrap()
