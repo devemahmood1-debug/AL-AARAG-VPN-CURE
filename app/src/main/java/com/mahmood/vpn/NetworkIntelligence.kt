@@ -106,3 +106,13 @@ internal object CountryBenchmarkRanking {
         return kotlin.math.abs(failure - expected) < 0.001
     }
 }
+
+
+/** Converts transferred bytes over elapsed milliseconds to decimal megabits/second. */
+internal object ThroughputMetrics {
+    fun megabitsPerSecond(byteCount: Long, elapsedMillis: Long): Double {
+        require(byteCount > 0L) { "Transferred byte count must be positive" }
+        require(elapsedMillis > 0L) { "Elapsed time must be positive" }
+        return byteCount.toDouble() * 8.0 / (elapsedMillis.toDouble() * 1_000.0)
+    }
+}
