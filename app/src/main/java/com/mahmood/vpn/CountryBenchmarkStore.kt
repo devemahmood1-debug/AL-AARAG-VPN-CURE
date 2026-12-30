@@ -39,7 +39,7 @@ internal object CountryBenchmarkStore {
         if (hasQualityMetrics) {
             require(benchmark.jitterMs?.let { it.isFinite() && it >= 0.0 } == true)
             require(benchmark.failedProbePercent?.let { it.isFinite() && it in 0.0..100.0 } == true)
-            require(benchmark.successfulProbes?.let { it in 1..7 } == true)
+            require(benchmark.successfulProbes?.let { it in 5..7 } == true)
             val expectedFailure = (7 - benchmark.successfulProbes!!) * 100.0 / 7.0
             require(kotlin.math.abs(benchmark.failedProbePercent!! - expectedFailure) < 0.001)
         }
