@@ -1441,7 +1441,8 @@ class MainActivity : Activity() {
         ) {
             return "اكتمل الاختبار، لكن الشبكة الأساسية تغيّرت أو تعذّر التحقق من هويتها؛ لم نستخدمه للتوصية."
         }
-        if (startNetworkType !in setOf("wifi", "mobile", "ethernet") ||
+        if (startNetworkType == null ||
+            startNetworkType !in setOf("wifi", "mobile", "ethernet") ||
             finishNetworkType !in setOf("wifi", "mobile", "ethernet")
         ) {
             return "لم تُستخدم النتيجة؛ نوع شبكة الوصول غير محدد بما يكفي لبناء مقارنة موثوقة."
