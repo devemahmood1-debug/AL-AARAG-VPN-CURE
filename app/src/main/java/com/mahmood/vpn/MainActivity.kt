@@ -1362,21 +1362,18 @@ class MainActivity : Activity() {
         ) {
             active to activeCapabilities
         } else {
-            manager.allNetworks.mapNotNull { network ->
+            val candidates = manager.allNetworks.mapNotNull { network ->
                 val capabilities = manager.getNetworkCapabilities(network) ?: return@mapNotNull null
                 if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
                     !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
                     !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                 ) return@mapNotNull null
                 network to capabilities
-            }.sortedBy { (_, capabilities) ->
-                when {
-                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 0
-                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> 1
-                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> 2
-                    else -> 3
-                }
-            }.firstOrNull()
+            }
+            // With a VPN as the app's active network, Android may expose several
+            // validated physical networks. Do not guess which one carried traffic.
+            if (candidates.size != 1) return null
+            candidates.single()
         } ?: return null
 
         val type = when {
