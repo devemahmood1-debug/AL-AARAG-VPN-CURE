@@ -1324,7 +1324,7 @@ class MainActivity : Activity() {
         val head = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION.RTL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
         head.addView(makeText("ترشيح مبني على قياسك",13,silver,true),
             LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f))
