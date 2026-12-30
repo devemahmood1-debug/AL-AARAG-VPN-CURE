@@ -1,11 +1,46 @@
-<div align="center">
+# MAHMOOD VPN
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Native Android WireGuard client by AL-AARAG SYSTEMS.
 
-  <h1>Built with AI Studio</h2>
+## Build 0.6.0 — encrypted profiles, network diagnostics, and speed testing
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+- Rebuilt Arabic RTL interface with a dark navy, electric-blue, and brushed-silver visual system.
+- New adaptive launcher icon: blue and silver shield with the letter M.
+- Custom animated shield artwork with restrained orbital/ripple motion; animation pauses while the Activity is not visible.
+- Dedicated connection control, local configuration import panel, peer handshake indicator, and explicit trust-boundary notice.
+- Custom monochrome shield icon for the persistent connection notification.
+- Native Kotlin Android application; minimum Android 8.0 (API 26).
+- Official WireGuard Android tunnel library and GoBackend / wireguard-go data plane.
+- Android VPN consent flow and the official backend's Android VpnService.
+- Local WireGuard .conf parsing with a strict 256 KiB input limit.
+- Integrated QR camera scanner for WireGuard text configurations; QR payloads are parsed on-device and never uploaded.
+- Import a QR image from the gallery with bounded image bytes, pixel count, and decode dimensions.
+- QR payloads must contain a valid WireGuard [Interface] section and at least one [Peer]; unrelated QR formats are rejected.
+- One-time Arabic welcome screen, shown on first launch and dismissed through an explicit Start action.
+- Encrypted local WireGuard profile persistence using AES-256-GCM and a non-exportable Android Keystore key; retained across disconnects and app restarts.
+- Live RX/TX throughput derived from WireGuard GoBackend peer counters, separate from active speed-test results.
+- Download/upload/latency speed test against the dedicated endpoint at https://mahmood-vpn-speedtest.deve-mahmood1.workers.dev, with manual initiation and bounded transfers.
+- Network configuration diagnostics for AllowedIPs coverage, DNS configuration, and MTU; the app does not silently rewrite server settings.
+- Peer handshake timestamp monitoring; freshness is displayed separately from authentication.
+- GitHub Actions debug APK build and artifact upload.
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## What the current implementation proves
 
-</div>
+The app invokes the real WireGuard backend to create and stop an Android VPN tunnel. A successful CI build proves compilation and APK packaging, not successful interoperability with a particular VPN server or correct routing on a physical device.
+
+## Trust and security boundaries
+
+- A WireGuard UP state means the local tunnel was established. It does not by itself authenticate the server identity.
+- A recent WireGuard peer handshake is transport/protocol evidence, not the signed native attestation required to authorize an authenticated session.
+- CYBER / cipher-core is not linked into this APK yet. Its current package is a platform-neutral TypeScript core; its documented WireGuard adapter is configuration-validation-only, and its native Android Keystore attestation bridge is not shipped. Do not bypass its trust gate or label an unverified tunnel as authenticated.
+- No Kill Switch, Always-On lockdown guarantee, DNS leak resistance, IPv4/IPv6 leak protection, network-handoff reliability, or physical-device interoperability has been proven.
+- Imported configuration is persisted only as AES-GCM ciphertext in app-private storage. The AES key is generated and held by Android Keystore and is not included in the repository or exported by the app.
+- Speed tests send bounded measurement payloads to the dedicated Cloudflare Worker endpoint; tests are manual and do not run automatically. The endpoint caps individual transfers at 8 MiB and applies a best-effort per-IP rolling request/byte budget.
+- QR text and private keys are never sent to the QR scanner or written to app logs. Keep server configs, private keys, credentials, and signing keys out of this repository.
+- Camera access is requested only when the user explicitly starts the QR scanner. Gallery image selection uses Android's document picker.
+
+## Build and verification
+
+GitHub Actions builds app-debug.apk from the repository's Android project and checks that the arm64 wireguard-go native library plus both Android services are present in the packaged APK. The artifact is a debug build, not a release-signed APK. A production release requires a separately managed signing key, reproducible release build, security review, and physical-device validation.
+
+Do not use this development build for sensitive traffic until the outstanding trust, routing, DNS, IPv4/IPv6, and lifecycle tests pass.
