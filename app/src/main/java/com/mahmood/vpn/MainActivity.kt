@@ -137,7 +137,9 @@ class MainActivity : Activity() {
     private val vpnConsent = 4103
 
     private val tunnelStateListener: (Tunnel.State) -> Unit = { state ->
-        runOnUiThread { applyTunnelState(state) }
+        runOnUiThread {
+            if (::tunnelState.isInitialized) applyTunnelState(state)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
