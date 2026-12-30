@@ -253,26 +253,26 @@ class MainActivity : Activity() {
             bottomMargin = dp(8)
         })
 
-        page.addView(makeText("مرحباً بك في MAHMOOD VPN", 24, silver, true).apply {
+        page.addView(makeText("أهلاً بك في تطبيقك، سيدي الرئيس", 24, silver, true).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(8), 0, dp(12))
         }, matchWrap())
 
         page.addView(makeText(
-            "تحكّم في اتصالات WireGuard من مكان واحد.",
+            "تحياتنا نحن من تطويرك، وبدونك نحن لا شيء.",
             14, 0xFFB6C9DB.toInt(), false
         ).apply {
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(22))
         }, matchWrap())
 
-        page.addView(makeText("ابدأ بإضافة إعداد اتصال.", 16, cyan, true).apply {
+        page.addView(makeText("هل تريد البدء الآن؟", 16, cyan, true).apply {
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(19))
         }, matchWrap())
 
         val start = TextView(this).apply {
-            text = "ابدأ"
+            text = "بدء"
             textSize = 16f
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
             setTextColor(Color.WHITE)
