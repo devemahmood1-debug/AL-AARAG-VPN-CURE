@@ -41,14 +41,14 @@ internal object CountryBenchmarkStore {
             .put("networkType", benchmark.networkType)
 
         check(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString("country_${benchmark.countryCode}", json.toString())
+            .putString("country_${benchmark.countryCode}_${benchmark.networkType}", json.toString())
             .commit()) { "Unable to save country benchmark" }
     }
 
     @Synchronized
     fun forCountry(context: Context, countryCode: String, networkType: String): CountryBenchmark? {
         val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString("country_${countryCode}", null) ?: return null
+            .getString("country_${countryCode}_${networkType}", null) ?: return null
         return runCatching { parse(JSONObject(raw)) }.getOrNull()
             ?.takeIf { isUsable(it, networkType) }
     }
