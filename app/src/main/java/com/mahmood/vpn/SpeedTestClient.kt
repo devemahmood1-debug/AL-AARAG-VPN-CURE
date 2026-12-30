@@ -2,7 +2,6 @@ package com.mahmood.vpn
 
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.Locale
 
@@ -25,6 +24,7 @@ internal object SpeedTestClient {
     @Throws(IOException::class)
     fun run(): SpeedTestResult {
         val pings = ArrayList<Double>(PING_COUNT)
+        var lastProbeError: IOException? = null
         repeat(PING_COUNT) {
             val connection = openConnection("/ping?nonce=" + System.nanoTime(), "GET").apply {
                 connectTimeout = 4_000
@@ -37,13 +37,15 @@ internal object SpeedTestClient {
                     pings.add((System.nanoTime() - started) / 1_000_000.0)
                 }
                 // Non-204 responses count as failed probes; they are not called packet loss.
-            } catch (_: SocketTimeoutException) {
-                // Keep a bounded probe failure sample instead of aborting the entire test.
+            } catch (error: IOException) {
+                // A timeout, connection refusal, DNS failure, or non-204 response
+                // is a failed HTTP probe, not proof of ICMP packet loss.
+                lastProbeError = error
             } finally {
                 connection.disconnect()
             }
         }
-        if (pings.isEmpty()) throw IOException("All HTTP latency probes failed")
+        if (pings.isEmpty()) throw IOException("All HTTP latency probes failed", lastProbeError)
         val quality = NetworkQualityMetrics.summarize(pings, PING_COUNT)
         val latency = quality.medianLatencyMs
 
