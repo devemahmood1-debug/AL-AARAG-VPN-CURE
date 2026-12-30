@@ -117,6 +117,7 @@ jobs:
           grep -Fq 'https://api.ipify.org' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'https://api6.ipify.org' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'private fun buildSecurityPage(): View' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun isCurrentAppExcludedFromVpn()' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'private fun chooseSplitTunnelMode()' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'IncludedApplications' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'ExcludedApplications' app/src/main/java/com/mahmood/vpn/MainActivity.kt
