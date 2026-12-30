@@ -3018,47 +3018,36 @@ class MainActivity : Activity() {
             Toast.makeText(this, "اتصل عبر WireGuard أولاً.", Toast.LENGTH_LONG).show()
             return
         }
-        AlertDialog.Builder(this)
-            .setTitle("اختبار DNS خارجي")
-            .setMessage(
-                "سيُنشئ الاختبار أسماء DNS فريدة ويرصد الخوادم التي تستعلم عنها. " +
-                "ستصل أسماء الاختبار إلى dnsleak.dev، وقد يرى خادم الاختبار عناوين IP لخوادم DNS التي تستعلم عنه. " +
-                "النتيجة تصف هذا الاختبار فقط ولا تثبت خلو كل التطبيقات من التسرب."
-            )
-            .setPositiveButton("موافق وتشغيل") { _, _ -> runDnsLeakTest() }
-            .setNegativeButton("إلغاء", null).show()
-    }
-
-    private fun runDnsLeakTest() {
-        if (!VpnRuntime.isUp) {
-            dnsLeakStatus?.text = "اتصل عبر VPN أولاً."
-            return
+        val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://dnsleak.dev"))
+        val browserPackage = runCatching { browserIntent.resolveActivity(packageManager)?.packageName }.getOrNull()
+        val profile = runCatching { activeStoredProfile() }.getOrNull()
+        val included = profile?.let { interfaceOptionValues(it.configText, "IncludedApplications") }.orEmpty()
+        val excluded = profile?.let { interfaceOptionValues(it.configText, "ExcludedApplications") }.orEmpty()
+        val splitWarning = when {
+            included.isNotEmpty() && (browserPackage == null || browserPackage !in included) ->
+                "ملفك يستخدم Include. يجب أن يكون المتصفح الذي ستختاره ضمن التطبيقات المسموح بها، وإلا سيخرج الاختبار خارج VPN."
+            browserPackage != null && browserPackage in excluded ->
+                "المتصفح الافتراضي مستثنى من VPN. اختر متصفحاً آخر غير مستثنى أو عدّل التقسيم."
+            else ->
+                "إذا كان Split Tunneling مفعّلاً، تأكد أن المتصفح المختار يمر عبر VPN."
         }
-        dnsLeakStatus?.text = "جارٍ إنشاء استعلامات DNS وفحص الخوادم المستجيبة…"
-        executor.execute {
-            try {
-                val report = DnsLeakTester.run()
-                val resolverLines = report.resolvers.take(8).joinToString("\n") { resolver ->
-                    buildString {
-                        append(resolver.ip)
-                        resolver.operator?.let { append(" • ").append(it) }
-                        resolver.countryCode?.let { append(" • ").append(it) }
-                    }
-                }
-                runOnUiThread {
-                    dnsLeakStatus?.text = buildString {
-                        append("الحالة: ").append(report.verdict).append("\n")
-                        append(report.detail)
-                        if (resolverLines.isNotBlank()) append("\nالخوادم المرصودة:\n").append(resolverLines)
-                        else append("\nلم تُرصد خوادم؛ النتيجة غير حاسمة.")
-                    }
-                }
-            } catch (error: Exception) {
-                runOnUiThread {
-                    dnsLeakStatus?.text = "تعذّر إكمال الاختبار: " + (error.message ?: "خطأ اتصال")
+        AlertDialog.Builder(this)
+            .setTitle("اختبار DNS في المتصفح")
+            .setMessage(
+                "سيُفتح dnsleak.dev في متصفح خارجي لإجراء اختبار resolver من مسار المتصفح نفسه. " +
+                "قد يرى الموقع عناوين IP لخوادم DNS التي تستعلم عنه. لا تشارك رابط نتيجة الاختبار علناً.\n\n" +
+                splitWarning + "\n\nالاختبار يقيس المتصفح فقط، ولا يثبت خلو كل التطبيقات من التسرب."
+            )
+            .setPositiveButton("فتح المتصفح") { _, _ ->
+                try {
+                    startActivity(Intent.createChooser(browserIntent, "اختيار متصفح لاختبار DNS"))
+                    dnsLeakStatus?.text = "تم فتح المتصفح. شغّل اختبار DNS في dnsleak.dev وتأكد أن المتصفح يمر عبر VPN."
+                } catch (_: Exception) {
+                    dnsLeakStatus?.text = "لم يتم العثور على متصفح لفتح الاختبار."
+                    Toast.makeText(this, "تعذّر فتح المتصفح.", Toast.LENGTH_LONG).show()
                 }
             }
-        }
+            .setNegativeButton("إلغاء", null).show()
     }
 
     private fun showBackupActions() {
