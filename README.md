@@ -8,7 +8,7 @@ Native Android WireGuard client by AL-AARAG SYSTEMS.
 - Four native bottom-navigation tabs: Home, Countries, Profiles, and Performance/Diagnostics, with custom vector icons and selected-state feedback.
 - Country tiles show a green check when a matching profile is stored, highlight the selected/connected profile, and distinguish an active tunnel from a saved profile.
 - Connection toast and persistent foreground notification name the active country profile when it can be identified from the saved profile label.
-- Country recommendations use the user's actual speed-test results while connected through full IPv4 and IPv6 WireGuard routes. Results are compared only within the same detected access-network transport, expire after seven days, and require at least two different tested countries. No recommendation is fabricated before enough measurements exist.
+- Country recommendations use the user's actual speed-test results while connected through full IPv4 and IPv6 WireGuard routes. Results are compared only on the same validated underlying transport, expire after seven days, and require at least two different tested countries. Measurements are kept separately by transport, and a test is excluded if the access network changes during measurement.
 - New adaptive launcher icon: blue and silver shield with the letter M.
 - Custom animated shield artwork with restrained orbital/ripple motion; animation pauses while the Activity is not visible.
 - Dedicated connection control, local configuration import panel, peer handshake indicator, and explicit trust-boundary notice.
