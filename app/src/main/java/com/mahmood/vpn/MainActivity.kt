@@ -1905,9 +1905,9 @@ class MainActivity : Activity() {
                 check(state == Tunnel.State.UP) { "WireGuard did not enter UP state" }
                 VpnRuntime.lifecycle.completeConnect(operationToken)
                 VpnRuntime.isUp = true
-                cancelRecoveryRetry()
 
                 runOnUiThread {
+                    cancelRecoveryRetry()
                     isStarting = false
                     isUp = true
                     configState.text = "الإعداد محفوظ ومشفّر؛ جاهز لإعادة الاتصال"
@@ -1945,6 +1945,11 @@ class MainActivity : Activity() {
                         tunnelState.text = "متصل"
                         tunnelState.setTextColor(Color.rgb(103, 211, 176))
                         configState.text = "النفق ما زال نشطاً؛ تعذّر تأكيد اكتمال العملية"
+                        configState.setTextColor(cyan)
+                    } else if (recovery && VpnRuntime.lifecycle.canAttemptRecovery()) {
+                        tunnelState.text = "تعذّرت الاستعادة · إعادة المحاولة"
+                        tunnelState.setTextColor(cyan)
+                        configState.text = "سيُعاد اختبار النفق على الشبكة المتاحة ضمن ثلاث محاولات كحد أقصى"
                         configState.setTextColor(cyan)
                     } else {
                         tunnelState.text = "تعذّر تشغيل النفق"
