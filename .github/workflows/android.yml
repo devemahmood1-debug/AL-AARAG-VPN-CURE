@@ -61,7 +61,7 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" > /tmp/mahmood-vpn-badging.txt
           grep -Fq "application: label='MAHMOOD VPN'" /tmp/mahmood-vpn-badging.txt
           grep -Fq "versionName='1.0.0'" /tmp/mahmood-vpn-badging.txt
-          grep -Fq "versionCode='11'" /tmp/mahmood-vpn-badging.txt
+          grep -Fq "versionCode='12'" /tmp/mahmood-vpn-badging.txt
           grep -Fq 'android.permission.CAMERA' <("$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$APK")
           grep -Fq 'IntentIntegrator' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'decodeQrImage' app/src/main/java/com/mahmood/vpn/MainActivity.kt
@@ -89,8 +89,24 @@ jobs:
           grep -Fq 'private fun allowProfileImport(): Boolean' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           test "$(grep -Fc 'if (!allowProfileImport()) return' app/src/main/java/com/mahmood/vpn/MainActivity.kt)" -ge 4
           grep -Fq 'SpeedTestClient.run' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun buildBottomNavigation(): View' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun buildLocationsPage(): View' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun buildProfilesPage(): View' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun buildDiagnosticsPage(): View' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun buildRecommendationCard(): View' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun saveBenchmarkIfEligible(result: SpeedTestResult)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'CountryBenchmarkStore.best(this,networkType)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'manager.allNetworks' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'تم الاتصال عبر ملف' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'VpnRuntime.activeCountryName' app/src/main/java/com/mahmood/vpn/VpnNotificationService.kt
+          grep -Fq 'CountryBenchmarkStore.recent' app/src/main/java/com/mahmood/vpn/CountryBenchmarkStore.kt
+          grep -Fq 'private const val MAX_AGE_MS = 7L' app/src/main/java/com/mahmood/vpn/CountryBenchmarkStore.kt
+          test -s app/src/main/res/drawable/ic_nav_home.xml
+          test -s app/src/main/res/drawable/ic_nav_globe.xml
+          test -s app/src/main/res/drawable/ic_nav_profiles.xml
+          test -s app/src/main/res/drawable/ic_nav_activity.xml
           grep -Fq 'MAX_WINDOW_BYTES' speedtest/worker.js
-          echo "Verified: WireGuard engine, QR/text country setup, encrypted multi-profile vault, live tunnel speed, bounded speed test service, and MAHMOOD VPN 1.0.0."
+          echo "Verified: WireGuard engine, four-tab native UI, country states, measured recommendations, country notifications, encrypted profile vault, speed test, and MAHMOOD VPN 1.0.0."
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
