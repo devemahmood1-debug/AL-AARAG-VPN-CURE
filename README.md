@@ -2,7 +2,7 @@
 
 Native Android WireGuard client by AL-AARAG SYSTEMS.
 
-## Build 0.6.0 — encrypted profiles, network diagnostics, and speed testing
+## Build 0.7.0 — encrypted multi-profile manager, network diagnostics, and speed testing
 
 - Rebuilt Arabic RTL interface with a dark navy, electric-blue, and brushed-silver visual system.
 - New adaptive launcher icon: blue and silver shield with the letter M.
@@ -16,7 +16,9 @@ Native Android WireGuard client by AL-AARAG SYSTEMS.
 - Integrated QR camera scanner for WireGuard text configurations; QR payloads are parsed on-device and never uploaded.
 - Import a QR image from the gallery with bounded image bytes, pixel count, and decode dimensions.
 - QR payloads must contain a valid WireGuard [Interface] section and at least one [Peer]; unrelated QR formats are rejected.
-- In-app informational catalog of Proton VPN Free's ten distinct locations: Netherlands, Japan, Romania, Poland, Norway, Switzerland, Singapore, Mexico, Canada, and the United States. The catalog is not a server selector; Proton controls Free server assignment, and a valid user-generated WireGuard profile is still required.
+- In-app informational catalog of Proton VPN Free's ten distinct locations: Netherlands, Japan, Romania, Poland, Norway, Switzerland, Singapore, Mexico, Canada, and the United States. Proton Free chooses the next server randomly and applies a cooldown; the catalog does not claim per-country selection.
+- Encrypted multi-profile vault for up to 20 WireGuard configurations, with active-profile selection and local deletion. Profile names and configs are stored inside an AES-256-GCM envelope protected by a non-exportable Android Keystore key.
+- One-time migration from the legacy encrypted single-profile vault; legacy data is cleared only after the new encrypted record is written and verified.
 - One-time Arabic welcome screen, shown on first launch and dismissed through an explicit Start action.
 - Encrypted local WireGuard profile persistence using AES-256-GCM and a non-exportable Android Keystore key; retained across disconnects and app restarts.
 - Live RX/TX throughput derived from WireGuard GoBackend peer counters, separate from active speed-test results.
