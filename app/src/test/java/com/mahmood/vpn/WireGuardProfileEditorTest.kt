@@ -50,7 +50,7 @@ class WireGuardProfileEditorTest {
     @Test
     fun rejectsPackageNameConfigInjection() {
         try {
-            WireGuardProfileEditor.update(source, includedApplications = setOf("com.good.app,\\nDNS = attacker.invalid"))
+            WireGuardProfileEditor.update(source, includedApplications = setOf("com.good.app,\nDNS = attacker.invalid"))
             throw AssertionError("Expected IOException")
         } catch (_: IOException) { }
     }
