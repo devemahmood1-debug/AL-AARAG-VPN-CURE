@@ -24,11 +24,14 @@ internal object CountryProfileDetector {
         val endpoints = Regex(
             "(?im)^\\s*Endpoint\\s*=\\s*([^\\s#]+)"
         ).findAll(rawText).mapNotNull { it.groupValues.getOrNull(1) }.toList()
-        val endpointCodes = endpoints.mapNotNull { detectHostnameCountry(it, supported) }.toSet()
+        val endpointMatches = endpoints.map { detectHostnameCountry(it, supported) }
+        val endpointCodes = endpointMatches.filterNotNull().toSet()
 
-        // Multiple peers must not silently collapse to the first recognised country.
-        // If only some endpoint hosts provide country evidence, the profile is ambiguous.
-        if (endpoints.size > 1 && endpointCodes.isNotEmpty() && endpointCodes.size != endpoints.size) {
+        // Multiple peers must agree. A recognised endpoint mixed with an unknown
+        // endpoint is ambiguous; repeated endpoints in the same country are valid.
+        if (endpointMatches.size > 1 &&
+            (endpointMatches.any { it == null } || endpointCodes.size > 1)
+        ) {
             return null
         }
 
