@@ -67,6 +67,11 @@ jobs:
           grep -Fq 'welcome_screen_seen' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'AES/GCM/NoPadding' app/src/main/java/com/mahmood/vpn/ConfigVault.kt
           grep -Fq 'AndroidKeyStore' app/src/main/java/com/mahmood/vpn/ConfigVault.kt
+          grep -Fq 'private const val MAX_PROFILES = 20' app/src/main/java/com/mahmood/vpn/ProfileVault.kt
+          grep -Fq 'AES/GCM/NoPadding' app/src/main/java/com/mahmood/vpn/ProfileVault.kt
+          grep -Fq 'AndroidKeyStore' app/src/main/java/com/mahmood/vpn/ProfileVault.kt
+          grep -Fq 'buildSavedProfilesAction' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'ProfileVault.setActive' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'private fun allowProfileImport(): Boolean' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           test "$(grep -Fc 'if (!allowProfileImport()) return' app/src/main/java/com/mahmood/vpn/MainActivity.kt)" -ge 4
           grep -Fq 'SpeedTestClient.run' app/src/main/java/com/mahmood/vpn/MainActivity.kt
