@@ -50,7 +50,7 @@ internal object WireGuardProfileEditor {
     }
 
     private fun validatePackageNames(applications: Set<String>) {
-        val packageName = Regex("^[A-Za-z_][A-Za-z0-9_]*(?:\\\\.[A-Za-z_][A-Za-z0-9_]*)*$")
+        val packageName = Regex("^[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*$")
         if (applications.any { !packageName.matches(it) }) {
             throw IOException("Invalid Android application package name")
         }
