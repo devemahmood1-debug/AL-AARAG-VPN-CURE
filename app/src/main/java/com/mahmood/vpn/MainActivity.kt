@@ -1116,8 +1116,11 @@ class MainActivity : Activity() {
                                 pendingConfig = null
                                 configState.text = "لا يوجد ملف اتصال محفوظ"
                                 configState.setTextColor(muted)
+                                updateVpnRuntimeProfileIdentity()
                             } else activateSavedProfile(active)
                             refreshActions()
+                            updateHomeProfileSummary()
+                            refreshCountryTabIfVisible()
                             Toast.makeText(this, "تم حذف ملف الاتصال", Toast.LENGTH_SHORT).show()
                         } catch (_: Exception) {
                             Toast.makeText(this, "تعذّر حذف الملف؛ لم نغيّر الإعداد النشط", Toast.LENGTH_LONG).show()
@@ -1209,7 +1212,7 @@ class MainActivity : Activity() {
     private fun currentNetworkType(): String {
         val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val active = manager.activeNetwork
-        val activeCapabilities = active?.let(manager::getNetworkCapabilities)
+        val activeCapabilities = active?.let { manager.getNetworkCapabilities(it) }
         val capabilities = if (activeCapabilities != null &&
             !activeCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
             activeCapabilities
@@ -2146,6 +2149,7 @@ class MainActivity : Activity() {
                         val selected = saved.first()
                         activeProfileId = selected.id
                         pendingConfig = Config.parse(ByteArrayInputStream(selected.configText.toByteArray(Charsets.UTF_8)))
+                        updateVpnRuntimeProfileIdentity()
                         pendingImportName = null
                         configState.text = saved.size.toString() + " ملفات محفوظة ومشفّرة"
                         configState.setTextColor(cyan)
@@ -2153,6 +2157,7 @@ class MainActivity : Activity() {
                         handshakeState.setTextColor(muted)
                         refreshActions()
                         refreshNetworkDiagnostics()
+                        refreshCountryTabIfVisible()
                         Toast.makeText(this, "تم إضافة " + saved.size + " ملفات وحفظها مشفّرة", Toast.LENGTH_LONG).show()
                     } catch (_: Exception) {
                         pendingImportName = null
