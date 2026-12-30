@@ -7,6 +7,7 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -77,6 +78,8 @@ private const val TAB_PROFILES = 2
 private const val TAB_DIAGNOSTICS = 3
 private const val TAB_SECURITY = 4
 private const val APP_LOCK_REQUEST = 4108
+private const val EXPORT_BACKUP_REQUEST = 4110
+private const val RESTORE_BACKUP_REQUEST = 4111
 private const val SECURITY_PREFERENCES = "mahmood_vpn_security_v1"
 
 private class ConfigTooLargeException : IOException()
@@ -153,6 +156,9 @@ class MainActivity : Activity() {
     private var baselineIpv4: String? = null
     private var baselineIpv6: String? = null
     private var ipCheckStatus: TextView? = null
+    private var dnsLeakStatus: TextView? = null
+    private var pendingBackupBytes: ByteArray? = null
+    private var pendingRestorePassphrase: CharArray? = null
     private lateinit var homeProfileNameText: TextView
     private lateinit var homeProfileStatusText: TextView
 
@@ -2507,6 +2513,28 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
 
+
+        if (requestCode == EXPORT_BACKUP_REQUEST) {
+            val uri = if (resultCode == RESULT_OK) data?.data else null
+            if (uri == null) {
+                pendingBackupBytes?.fill(0)
+                pendingBackupBytes = null
+                return
+            }
+            writeEncryptedBackup(uri)
+            return
+        }
+        if (requestCode == RESTORE_BACKUP_REQUEST) {
+            val uri = if (resultCode == RESULT_OK) data?.data else null
+            val passphrase = pendingRestorePassphrase
+            pendingRestorePassphrase = null
+            if (uri == null || passphrase == null) {
+                passphrase?.fill('\u0000')
+                return
+            }
+            restoreEncryptedBackup(uri, passphrase)
+            return
+        }
         if (requestCode == APP_LOCK_REQUEST) {
             if (resultCode == RESULT_OK) buildScreen() else finish()
             return
@@ -2618,6 +2646,23 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(0, dp(45), 1f))
         ipCard.addView(buttons, matchWrap().apply { topMargin = dp(10) })
         page.addView(ipCard, matchWrap().apply { topMargin = dp(12) })
+
+        page.addView(makeSecurityCard("تقسيم التطبيقات (Split Tunneling)",
+            "اختر التطبيقات التي تمر عبر النفق أو تستثنيها. يتطلب قطع الاتصال لتعديل الملف.",
+            "إدارة التطبيقات") { chooseSplitTunnelMode() }, matchWrap().apply { topMargin = dp(9) })
+        page.addView(makeSecurityCard("ضبط MTU",
+            "قيم WireGuard يدوية مع خيار Auto. بعد التغيير أعد الاتصال وقارن السرعة والاستقرار.",
+            "ضبط MTU") { chooseMtuPreset() }, matchWrap().apply { topMargin = dp(9) })
+        page.addView(makeSecurityCard("اختبار DNS Leak",
+            "يرصد خوادم DNS التي أجابت عن أسماء اختبار فريدة. يتطلب اتصال VPN وموافقتك على إرسال استعلامات إلى dnsleak.dev.",
+            "تشغيل الاختبار") { confirmDnsLeakTest() }, matchWrap().apply { topMargin = dp(9) })
+        dnsLeakStatus = makeText("لم يُجرَ اختبار DNS بعد.", 10, 0xFFB8D7D9.toInt(), false)
+        page.addView(dnsLeakStatus!!, matchWrap().apply {
+            topMargin = dp(8); leftMargin = dp(4); rightMargin = dp(4)
+        })
+        page.addView(makeSecurityCard("نسخة احتياطية مشفّرة",
+            "تصدير أو استعادة جميع ملفات WireGuard بكلمة مرور مستقلة؛ لا يتم تصدير مفتاح Android Keystore.",
+            "نسخ / استعادة") { showBackupActions() }, matchWrap().apply { topMargin = dp(9) })
         page.addView(makeSecurityCard("التوجيه و DNS و MTU",
             "عرض إعدادات الملف لا يثبت عدم وجود تسرب. راجع صفحة الأداء للتفاصيل.",
             "فتح التشخيص") { showTab(TAB_DIAGNOSTICS) }, matchWrap().apply { topMargin = dp(9) })
@@ -2820,6 +2865,342 @@ class MainActivity : Activity() {
                     else -> "IPv6 تغيّر عن الأساس"
                 }
                 ipCheckStatus?.text = v4Text + " • " + v6Text + ". مقارنة IP وليست شهادة منع تسرب."
+            }
+        }
+    }
+
+
+    private data class LaunchableVpnApp(val label: String, val packageName: String)
+
+    private fun activeStoredProfile(): ProfileVault.Profile? {
+        val profiles = ProfileVault.list(this)
+        val active = activeProfileId ?: ProfileVault.activeId(this)
+        return profiles.firstOrNull { it.id == active } ?: profiles.firstOrNull()
+    }
+
+    private fun interfaceOptionValues(configText: String, keyName: String): Set<String> {
+        val lines = configText.lineSequence().toList()
+        val start = lines.indexOfFirst { it.trim().equals("[Interface]", true) }
+        if (start < 0) return emptySet()
+        for (i in start + 1 until lines.size) {
+            if (lines[i].trim().startsWith("[") && lines[i].trim().endsWith("]")) break
+            val key = lines[i].substringBefore('=', "").trim()
+            if (key.equals(keyName, true)) {
+                return lines[i].substringAfter('=', "").split(',').map { it.trim() }
+                    .filter { it.isNotBlank() }.toSet()
+            }
+        }
+        return emptySet()
+    }
+
+    private fun chooseSplitTunnelMode() {
+        if (!allowProfileImport()) return
+        val profile = runCatching { activeStoredProfile() }.getOrNull()
+        if (profile == null) {
+            Toast.makeText(this, "احفظ ملف WireGuard أولاً.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val choices = arrayOf(
+            "تمرير تطبيقات محددة فقط عبر VPN (Include)",
+            "تمرير كل التطبيقات عدا المحددة (Exclude)",
+            "إلغاء تقسيم التطبيقات والعودة إلى الكل"
+        )
+        AlertDialog.Builder(this).setTitle("طريقة تقسيم الاتصال")
+            .setItems(choices) { _, which ->
+                when (which) {
+                    0 -> chooseAppsForSplit(profile, true)
+                    1 -> chooseAppsForSplit(profile, false)
+                    2 -> applyProfileEdit(included = emptySet(), excluded = emptySet())
+                }
+            }.setNegativeButton("إلغاء", null).show()
+    }
+
+    private fun chooseAppsForSplit(profile: ProfileVault.Profile, includeOnly: Boolean) {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = packageManager.queryIntentActivities(intent, 0)
+            .mapNotNull { info ->
+                val activity = info.activityInfo ?: return@mapNotNull null
+                val pkg = activity.packageName
+                if (pkg == packageName) return@mapNotNull null
+                val label = runCatching { info.loadLabel(packageManager).toString() }
+                    .getOrDefault(pkg).take(64)
+                LaunchableVpnApp(label, pkg)
+            }
+            .distinctBy { it.packageName }
+            .sortedBy { it.label.lowercase(Locale.ROOT) }
+        if (apps.isEmpty()) {
+            Toast.makeText(this, "لم يعثر Android على تطبيقات قابلة للاختيار.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val currentKey = if (includeOnly) "IncludedApplications" else "ExcludedApplications"
+        val existing = interfaceOptionValues(profile.configText, currentKey)
+        val checked = BooleanArray(apps.size) { apps[it].packageName in existing }
+        val labels = apps.map { it.label + "\n" + it.packageName }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle(if (includeOnly) "التطبيقات المسموح لها عبر VPN" else "التطبيقات المستثناة من VPN")
+            .setMultiChoiceItems(labels, checked) { _, which, selected -> checked[which] = selected }
+            .setPositiveButton("حفظ الاختيار") { _, _ ->
+                val selected = apps.indices.filter { checked[it] }.map { apps[it].packageName }.toSet()
+                if (includeOnly && selected.isEmpty()) {
+                    Toast.makeText(this, "اختر تطبيقاً واحداً على الأقل أو ألغِ التقسيم.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                if (includeOnly) applyProfileEdit(included = selected, excluded = null)
+                else applyProfileEdit(included = null, excluded = selected)
+            }
+            .setNegativeButton("إلغاء", null).show()
+    }
+
+    private fun chooseMtuPreset() {
+        if (!allowProfileImport()) return
+        val options = arrayOf("Auto — إزالة MTU الصريح", "1280", "1360", "1380", "1420", "1440")
+        AlertDialog.Builder(this).setTitle("قيمة MTU للملف الحالي")
+            .setItems(options) { _, which ->
+                val value = when (which) {
+                    0 -> null
+                    1 -> 1280
+                    2 -> 1360
+                    3 -> 1380
+                    4 -> 1420
+                    else -> 1440
+                }
+                applyProfileEdit(mtu = value, updateMtu = true)
+            }.setNegativeButton("إلغاء", null).show()
+    }
+
+    private fun applyProfileEdit(
+        included: Set<String>? = null,
+        excluded: Set<String>? = null,
+        mtu: Int? = null,
+        updateMtu: Boolean = false
+    ) {
+        if (!allowProfileImport()) return
+        executor.execute {
+            try {
+                val profile = activeStoredProfile() ?: throw IOException("No saved profile")
+                val updated = WireGuardProfileEditor.update(
+                    profile.configText,
+                    includedApplications = included,
+                    excludedApplications = excluded,
+                    mtu = mtu,
+                    updateMtu = updateMtu
+                )
+                val parsed = Config.parse(ByteArrayInputStream(updated.toByteArray(Charsets.UTF_8)))
+                require(parsed.getPeers().isNotEmpty())
+                val saved = ProfileVault.save(this, profile.name, updated, profile.id)
+                check(ProfileVault.list(this).any { it.id == saved.id && it.configText == updated })
+                runOnUiThread {
+                    activeProfileId = saved.id
+                    pendingConfig = parsed
+                    updateVpnRuntimeProfileIdentity()
+                    configState.text = saved.name + " • حُدّث الإعداد المشفّر"
+                    configState.setTextColor(cyan)
+                    handshakeState.text = "جاهز بعد إعادة الاتصال"
+                    refreshActions()
+                    updateHomeProfileSummary()
+                    refreshCountryTabIfVisible()
+                    refreshSecurityTab()
+                    Toast.makeText(this, "تم حفظ التعديل. أعد الاتصال لتطبيقه.", Toast.LENGTH_LONG).show()
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "فشل تعديل الملف؛ لم يتم اعتماد إعداد غير صالح.", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun confirmDnsLeakTest() {
+        if (!VpnRuntime.isUp) {
+            Toast.makeText(this, "اتصل عبر WireGuard أولاً.", Toast.LENGTH_LONG).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("اختبار DNS خارجي")
+            .setMessage(
+                "سيُنشئ الاختبار أسماء DNS فريدة ويرصد الخوادم التي تستعلم عنها. " +
+                "ستصل أسماء الاختبار إلى dnsleak.dev، وقد يرى خادم الاختبار عناوين IP لخوادم DNS التي تستعلم عنه. " +
+                "النتيجة تصف هذا الاختبار فقط ولا تثبت خلو كل التطبيقات من التسرب."
+            )
+            .setPositiveButton("موافق وتشغيل") { _, _ -> runDnsLeakTest() }
+            .setNegativeButton("إلغاء", null).show()
+    }
+
+    private fun runDnsLeakTest() {
+        if (!VpnRuntime.isUp) {
+            dnsLeakStatus?.text = "اتصل عبر VPN أولاً."
+            return
+        }
+        dnsLeakStatus?.text = "جارٍ إنشاء استعلامات DNS وفحص الخوادم المستجيبة…"
+        executor.execute {
+            try {
+                val report = DnsLeakTester.run()
+                val resolverLines = report.resolvers.take(8).joinToString("\n") { resolver ->
+                    buildString {
+                        append(resolver.ip)
+                        resolver.operator?.let { append(" • ").append(it) }
+                        resolver.countryCode?.let { append(" • ").append(it) }
+                    }
+                }
+                runOnUiThread {
+                    dnsLeakStatus?.text = buildString {
+                        append("الحالة: ").append(report.verdict).append("\n")
+                        append(report.detail)
+                        if (resolverLines.isNotBlank()) append("\nالخوادم المرصودة:\n").append(resolverLines)
+                        else append("\nلم تُرصد خوادم؛ النتيجة غير حاسمة.")
+                    }
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    dnsLeakStatus?.text = "تعذّر إكمال الاختبار: " + (error.message ?: "خطأ اتصال")
+                }
+            }
+        }
+    }
+
+    private fun showBackupActions() {
+        AlertDialog.Builder(this).setTitle("النسخ الاحتياطي المشفّر")
+            .setItems(arrayOf("إنشاء نسخة مشفّرة", "استعادة نسخة مشفّرة")) { _, which ->
+                if (which == 0) promptBackupPassphrase() else promptRestorePassphrase()
+            }.setNegativeButton("إلغاء", null).show()
+    }
+
+    private fun promptBackupPassphrase() {
+        val password = EditText(this).apply {
+            hint = "كلمة مرور النسخة (12 حرفاً على الأقل)"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val confirmation = EditText(this).apply {
+            hint = "تأكيد كلمة المرور"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(password, matchWrap())
+            addView(confirmation, matchWrap())
+        }
+        AlertDialog.Builder(this).setTitle("تشفير النسخة الاحتياطية")
+            .setMessage("استخدم كلمة مرور قوية واحفظها خارج الهاتف. لا يمكن استعادة النسخة بدونها.")
+            .setView(panel)
+            .setPositiveButton("متابعة") { _, _ ->
+                val first = password.text.toString()
+                val second = confirmation.text.toString()
+                if (first.length < 12 || first != second) {
+                    Toast.makeText(this, "كلمتا المرور غير متطابقتين أو أقصر من 12 حرفاً.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                createEncryptedBackup(first.toCharArray())
+            }
+            .setNegativeButton("إلغاء", null).show()
+    }
+
+    private fun createEncryptedBackup(passphrase: CharArray) {
+        executor.execute {
+            try {
+                val profiles = ProfileVault.list(this)
+                if (profiles.isEmpty()) throw IOException("No profiles to back up")
+                val bytes = EncryptedBackup.encrypt(profiles, ProfileVault.activeId(this), passphrase)
+                runOnUiThread {
+                    pendingBackupBytes?.fill(0)
+                    pendingBackupBytes = bytes
+                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "application/octet-stream"
+                        putExtra(Intent.EXTRA_TITLE, "MAHMOOD-VPN-backup.mvpn")
+                    }
+                    startActivityForResult(intent, EXPORT_BACKUP_REQUEST)
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "فشل إنشاء النسخة: " + (error.message ?: "خطأ"), Toast.LENGTH_LONG).show()
+                }
+            } finally {
+                passphrase.fill('\u0000')
+            }
+        }
+    }
+
+    private fun promptRestorePassphrase() {
+        val password = EditText(this).apply {
+            hint = "كلمة مرور النسخة"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        AlertDialog.Builder(this).setTitle("استعادة نسخة مشفّرة")
+            .setMessage("الاستعادة تستبدل قائمة الملفات المحفوظة الحالية. سيتم التحقق من جميع الملفات قبل الاستبدال.")
+            .setView(password)
+            .setPositiveButton("اختيار النسخة") { _, _ ->
+                val pass = password.text.toString()
+                if (pass.length < 12) {
+                    Toast.makeText(this, "كلمة المرور غير صالحة.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                pendingRestorePassphrase?.fill('\u0000')
+                pendingRestorePassphrase = pass.toCharArray()
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/octet-stream"
+                }
+                startActivityForResult(intent, RESTORE_BACKUP_REQUEST)
+            }.setNegativeButton("إلغاء", null).show()
+    }
+
+    private fun writeEncryptedBackup(uri: Uri) {
+        val bytes = pendingBackupBytes ?: return
+        pendingBackupBytes = null
+        executor.execute {
+            try {
+                contentResolver.openOutputStream(uri, "w")?.use { it.write(bytes) }
+                    ?: throw IOException("Cannot open destination")
+                runOnUiThread {
+                    Toast.makeText(this, "تم حفظ النسخة المشفّرة. احتفظ بكلمة المرور.", Toast.LENGTH_LONG).show()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "فشل كتابة النسخة: " + (error.message ?: "خطأ"), Toast.LENGTH_LONG).show()
+                }
+            } finally { bytes.fill(0) }
+        }
+    }
+
+    private fun restoreEncryptedBackup(uri: Uri, passphrase: CharArray) {
+        executor.execute {
+            try {
+                if (VpnRuntime.isUp || isStarting || isDisconnecting) throw IOException("قطع اتصال VPN قبل الاستعادة")
+                val bytes = contentResolver.openInputStream(uri)?.use { input ->
+                    val output = ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        if (total > 3 * 1024 * 1024) throw IOException("Backup file exceeds 3 MiB")
+                        output.write(buffer, 0, count)
+                    }
+                    output.toByteArray()
+                } ?: throw IOException("Cannot open backup file")
+                val payload = EncryptedBackup.decrypt(bytes, passphrase)
+                payload.profiles.forEach { profile ->
+                    val parsed = Config.parse(ByteArrayInputStream(profile.configText.toByteArray(Charsets.UTF_8)))
+                    require(parsed.getPeers().isNotEmpty())
+                }
+                ProfileVault.replaceAll(this, payload.profiles, payload.activeProfileId)
+                runOnUiThread {
+                    pendingConfig = null
+                    activeProfileId = payload.activeProfileId
+                    restoreSavedConfiguration()
+                    refreshActions()
+                    refreshCountryTabIfVisible()
+                    refreshSecurityTab()
+                    Toast.makeText(this, "تمت استعادة " + payload.profiles.size + " ملفات بعد التحقق منها.", Toast.LENGTH_LONG).show()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "فشلت الاستعادة؛ لم تُستبدل الملفات: " + (error.message ?: "خطأ"), Toast.LENGTH_LONG).show()
+                }
+            } finally {
+                passphrase.fill('\u0000')
             }
         }
     }
