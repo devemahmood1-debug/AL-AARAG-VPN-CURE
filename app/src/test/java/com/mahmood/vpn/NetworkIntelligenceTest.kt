@@ -192,25 +192,25 @@ class CountryBenchmarkRankingTest {
 class ThroughputMetricsTest {
     @Test
     fun convertsSixMebibytesInThreeSecondsToDecimalMbps() {
-        val rate = ThroughputMetrics.megabitsPerSecond(6L * 1024L * 1024L, 3_000L)
+        val rate = ThroughputMetrics.megabitsPerSecond(6L * 1024L * 1024L, 3_000_000_000L)
 
         assertEquals(16.777216, rate, 0.000001)
     }
 
     @Test
     fun convertsTwoMebibytesInOneSecondToDecimalMbps() {
-        val rate = ThroughputMetrics.megabitsPerSecond(2L * 1024L * 1024L, 1_000L)
+        val rate = ThroughputMetrics.megabitsPerSecond(2L * 1024L * 1024L, 1_000_000_000L)
 
         assertEquals(16.777216, rate, 0.000001)
     }
 
     @Test(expected = IllegalArgumentException::class)
     fun rejectsZeroTransferSize() {
-        ThroughputMetrics.megabitsPerSecond(0L, 1_000L)
+        ThroughputMetrics.megabitsPerSecond(0L, 1_000_000_000L)
     }
 
     @Test(expected = IllegalArgumentException::class)
-    fun rejectsZeroElapsedTime() {
+    fun rejectsZeroElapsedTime {
         ThroughputMetrics.megabitsPerSecond(1_000L, 0L)
     }
 }
