@@ -132,8 +132,12 @@ jobs:
           grep -Fq 'private fun confirmCountryProfileDestination(' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'اختلاف الدولة' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'هذا الملف يبدو مخصصاً لدولة' app/src/main/java/com/mahmood/vpn/MainActivity.kt
-          grep -Fq 'protonvpn.net' app/src/main/java/com/mahmood/vpn/MainActivity.kt
-          grep -Fq 'serverTag.find(rawText)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'protonvpn.net' app/src/main/java/com/mahmood/vpn/CountryProfileDetector.kt
+          grep -Fq 'taggedCodes = Regex' app/src/main/java/com/mahmood/vpn/CountryProfileDetector.kt
+          grep -Fq 'return evidence.singleOrNull()' app/src/main/java/com/mahmood/vpn/CountryProfileDetector.kt
+          grep -Fq 'fun rejectsConflictingTagAndHostnameEvidence()' app/src/test/java/com/mahmood/vpn/CountryProfileDetectorTest.kt
+          grep -Fq 'fun rejectsAmbiguousMultipleCountryTags()' app/src/test/java/com/mahmood/vpn/CountryProfileDetectorTest.kt
+
           grep -Fq 'https://dnsleak.dev' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'Intent.createChooser(browserIntent' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'PBKDF2_ITERATIONS = 600_000' app/src/main/java/com/mahmood/vpn/EncryptedBackup.kt
