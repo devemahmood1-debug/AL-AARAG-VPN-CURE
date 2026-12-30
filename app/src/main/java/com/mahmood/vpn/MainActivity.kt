@@ -159,6 +159,7 @@ class MainActivity : Activity() {
     private val bottomNavEntries = mutableListOf<BottomNavEntry>()
     private var currentTab = TAB_HOME
     private var autoReconnectCallback: ConnectivityManager.NetworkCallback? = null
+    private var recoveryRetryTask: Runnable? = null
     private var isActivityResumed = false
     private var baselineIpv4: String? = null
     private var baselineIpv6: String? = null
@@ -252,6 +253,7 @@ class MainActivity : Activity() {
         if (::shieldView.isInitialized) shieldView.resumeAnimation()
         if (VpnRuntime.isUp && ::handshakeState.isInitialized) scheduleHandshakeCheck()
         registerAutoReconnectMonitor()
+        if (VpnRuntime.lifecycle.canAttemptRecovery()) scheduleRecoveryRetry()
     }
 
     private fun buildWelcomeScreen() {
@@ -370,6 +372,7 @@ class MainActivity : Activity() {
             VpnRuntime.stateListener = null
         }
         handler.removeCallbacks(handshakePoll)
+        cancelRecoveryRetry()
         unregisterAutoReconnectMonitor()
         if (::shieldView.isInitialized) shieldView.pauseAnimation()
         super.onPause()
@@ -1764,6 +1767,7 @@ class MainActivity : Activity() {
                     "بانتظار البيانات"
                 }
             }
+            if (waitingForRecovery && isActivityResumed) scheduleRecoveryRetry()
         }
         if (::speedTestStatus.isInitialized) {
             speedTestStatus.text = if (isUp) {
@@ -1879,6 +1883,7 @@ class MainActivity : Activity() {
             Toast.makeText(this, "أضف ملف WireGuard أولاً", Toast.LENGTH_SHORT).show()
             return
         }
+        if (recovery && !hasValidatedUnderlyingNetwork()) return
 
         val operationToken = if (recovery) {
             VpnRuntime.lifecycle.beginRecoveryConnect()
@@ -1900,6 +1905,7 @@ class MainActivity : Activity() {
                 check(state == Tunnel.State.UP) { "WireGuard did not enter UP state" }
                 VpnRuntime.lifecycle.completeConnect(operationToken)
                 VpnRuntime.isUp = true
+                cancelRecoveryRetry()
 
                 runOnUiThread {
                     isStarting = false
@@ -1922,7 +1928,11 @@ class MainActivity : Activity() {
                     refreshCountryTabIfVisible()
                 }
             } catch (_: Exception) {
-                VpnRuntime.lifecycle.failConnect(operationToken, VpnRuntime.isUp)
+                VpnRuntime.lifecycle.failConnect(
+                    operationToken,
+                    VpnRuntime.isUp,
+                    wasRecoveryAttempt = recovery
+                )
                 if (!VpnRuntime.isUp) {
                     VpnRuntime.activeConfig = null
                     VpnRuntime.activeCountryName = null
@@ -1944,9 +1954,18 @@ class MainActivity : Activity() {
                     }
                     shieldView.setConnected(isUp)
                     refreshActions()
+                    if (recovery && VpnRuntime.lifecycle.canAttemptRecovery()) {
+                        scheduleRecoveryRetry()
+                        val attempt = VpnRuntime.lifecycle.snapshot().recoveryAttempts
+                        handshakeState.text = "فشلت المحاولة $attempt؛ ستُجرّب الاستعادة مجدداً"
+                    }
                     Toast.makeText(
                         this,
-                        if (isUp) "النفق ما زال متصلاً" else "فشل تشغيل نفق WireGuard",
+                        if (isUp) "النفق ما زال متصلاً" else if (recovery && VpnRuntime.lifecycle.canAttemptRecovery()) {
+                            "تعذّرت الاستعادة؛ ستُجرّب محاولة محدودة أخرى"
+                        } else {
+                            "فشل تشغيل نفق WireGuard"
+                        },
                         Toast.LENGTH_LONG
                     ).show()
                 }
@@ -1956,6 +1975,7 @@ class MainActivity : Activity() {
 
     private fun disconnectTunnel() {
         if (!isUp || isDisconnecting) return
+        cancelRecoveryRetry()
         val operationToken = VpnRuntime.lifecycle.beginManualDisconnect() ?: return
 
         isDisconnecting = true
@@ -2752,6 +2772,7 @@ class MainActivity : Activity() {
         pendingConfig = null
         executor.shutdown()
         speedTestExecutor.shutdownNow()
+        cancelRecoveryRetry()
         super.onDestroy()
     }
 
@@ -2906,7 +2927,13 @@ class MainActivity : Activity() {
     private fun toggleAutoReconnect() {
         val enabled = !isAutoReconnectEnabled()
         securityPrefs().edit().putBoolean("auto_reconnect", enabled).apply()
-        if (enabled) registerAutoReconnectMonitor() else unregisterAutoReconnectMonitor()
+        if (enabled) {
+            registerAutoReconnectMonitor()
+            if (VpnRuntime.lifecycle.canAttemptRecovery()) scheduleRecoveryRetry()
+        } else {
+            cancelRecoveryRetry()
+            unregisterAutoReconnectMonitor()
+        }
         refreshSecurityTab()
         Toast.makeText(this,
             if (enabled) "تُجرّب الاستعادة بعد هبوط غير متوقع للنفق، عند عودة شبكة صالحة والتطبيق في الواجهة."
@@ -2935,13 +2962,7 @@ class MainActivity : Activity() {
                 val caps = manager.getNetworkCapabilities(network) ?: return
                 if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ||
                     caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
-                handler.postDelayed({
-                    if (isActivityResumed && isAutoReconnectEnabled() &&
-                        VpnRuntime.lifecycle.canAttemptRecovery() && !isStarting &&
-                        !isDisconnecting && !isProfileEditInProgress && pendingConfig != null) {
-                        startTunnel(recovery = true)
-                    }
-                }, 1400L)
+                handler.post { scheduleRecoveryRetry() }
             }
         }
         try {
@@ -2957,6 +2978,45 @@ class MainActivity : Activity() {
         val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         runCatching { manager.unregisterNetworkCallback(callback) }
         autoReconnectCallback = null
+    }
+
+    private fun hasValidatedUnderlyingNetwork(): Boolean {
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = manager.activeNetwork ?: return false
+        val capabilities = manager.getNetworkCapabilities(network) ?: return false
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
+            !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+    }
+
+    private fun scheduleRecoveryRetry() {
+        if (recoveryRetryTask != null || !isActivityResumed ||
+            !isAutoReconnectEnabled() || !VpnRuntime.lifecycle.canAttemptRecovery() ||
+            isStarting || isDisconnecting || isProfileEditInProgress || pendingConfig == null
+        ) return
+
+        val attempt = VpnRuntime.lifecycle.snapshot().recoveryAttempts
+        val delayMs = when (attempt) {
+            0 -> 1_200L
+            1 -> 2_500L
+            else -> 5_000L
+        }
+        val task = Runnable {
+            recoveryRetryTask = null
+            if (isActivityResumed && isAutoReconnectEnabled() &&
+                VpnRuntime.lifecycle.canAttemptRecovery() && !isStarting &&
+                !isDisconnecting && !isProfileEditInProgress && pendingConfig != null &&
+                hasValidatedUnderlyingNetwork()
+            ) {
+                startTunnel(recovery = true)
+            }
+        }
+        recoveryRetryTask = task
+        handler.postDelayed(task, delayMs)
+    }
+
+    private fun cancelRecoveryRetry() {
+        recoveryRetryTask?.let { handler.removeCallbacks(it) }
+        recoveryRetryTask = null
     }
 
     private fun fetchPublicIp(ipv6: Boolean): String {
