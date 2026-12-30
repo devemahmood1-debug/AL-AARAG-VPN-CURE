@@ -1472,13 +1472,17 @@ class MainActivity : Activity() {
                 downloadMbps = result.downloadMbps,
                 uploadMbps = result.uploadMbps,
                 measuredAtMs = System.currentTimeMillis(),
-                networkType = networkType
+                networkType = networkType,
+                jitterMs = result.jitterMs,
+                failedProbePercent = result.failedProbePercent,
+                successfulProbes = result.successfulProbes
             ))
-            val count = CountryBenchmarkStore.recent(this,networkType).size
-            if (count >= 2) {
-                "تم تحديث ترشيح الدول بنتيجة ${location.arabicName} على ${networkTypeLabel(networkType)}."
+            val qualityCount = CountryBenchmarkStore.recent(this,networkType)
+                .count { it.jitterMs != null && it.failedProbePercent != null && it.successfulProbes != null }
+            if (qualityCount >= 2) {
+                "تم تحديث الترشيح بنتيجة ${location.arabicName}؛ أصبح لدينا قياسا جودة على الأقل على ${networkTypeLabel(networkType)}."
             } else {
-                "حُفظ قياس ${location.arabicName}. اختبر دولة أخرى لتكوين ترشيح فعلي."
+                "حُفظ قياس ${location.arabicName}. اختبر دولة أخرى للحصول على ترشيح جودة فعلي."
             }
         } catch (_: Exception) {
             "اكتمل الاختبار، لكن تعذّر حفظ القياس للتوصية."
@@ -1488,6 +1492,9 @@ class MainActivity : Activity() {
     private fun buildRecommendationCard(): View {
         val networkType = currentNetworkType()
         val recent = CountryBenchmarkStore.recent(this,networkType)
+        val qualityRecent = recent.filter {
+            it.jitterMs != null && it.failedProbePercent != null && it.successfulProbes != null
+        }
         val best = CountryBenchmarkStore.best(this,networkType)
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1523,7 +1530,7 @@ class MainActivity : Activity() {
                 10,0xFFB8D7D9.toInt(),true
             ),matchWrap())
             card.addView(makeText(
-                "أفضل قياس من ${recent.size} دول على ${networkTypeLabel(networkType)}. الترتيب حسب التنزيل ثم زمن الاستجابة.",
+                "مقارنة جودة من ${qualityRecent.size} قياسات دول على ${networkTypeLabel(networkType)}. الترتيب حسب فشل مجسات HTTP ثم التذبذب وزمن الاستجابة والتنزيل.",
                 9,muted,false
             ).apply { setPadding(0,dp(5),0,0) },matchWrap())
             val choose = TextView(this).apply {
@@ -1542,9 +1549,9 @@ class MainActivity : Activity() {
         } else {
             card.addView(makeText("لا يوجد ترشيح موثوق بعد",15,silver,true)
                 .apply { setPadding(0,dp(10),0,dp(3)) },matchWrap())
-            val missing = (2 - recent.map { it.countryCode }.distinct().size).coerceAtLeast(1)
+            val missing = (2 - qualityRecent.map { it.countryCode }.distinct().size).coerceAtLeast(1)
             card.addView(makeText(
-                "اختبر ${missing} دولة أخرى على ${networkTypeLabel(networkType)}. نحفظ القياس بعد اتصال فعلي مع توجيه IPv4 وIPv6 كاملاً عبر النفق. صلاحية القياس 7 أيام.",
+                "اختبر ${missing} دولة أخرى على ${networkTypeLabel(networkType)}. يلزم نجاح خمسة مجسات HTTP على الأقل مع ثبات المسار والنفق وتوجيه IPv4 وIPv6 كاملاً. صلاحية القياس 7 أيام.",
                 9,muted,false
             ),matchWrap())
         }
@@ -3144,7 +3151,7 @@ class MainActivity : Activity() {
 
     private fun compareExitIp() {
         if (VpnRuntime.isUp && isCurrentAppExcludedFromVpn()) {
-            ipCheckStatus?.text = "وضع Include يستثني تطبيق MAHMOOD VPN نفسه من قائمة التطبيقات الممرّرة. افتح فحص IP في متصفح موجود ضمن القائمة."
+            ipCheckStatus?.text = "تطبيق MAHMOOD VPN غير مثبت أنه يمر عبر النفق (مستثنى أو تعذّر التحقق). افتح فحص IP في متصفح موجّه عبر VPN."
             try {
                 startActivity(Intent.createChooser(
                     Intent(Intent.ACTION_VIEW, Uri.parse("https://api.ipify.org")),
