@@ -65,7 +65,7 @@ jobs:
           grep -Fq 'android.permission.CAMERA' <("$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$APK")
           grep -Fq 'IntentIntegrator' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'decodeQrImage' app/src/main/java/com/mahmood/vpn/MainActivity.kt
-          grep -Fq 'welcome_screen_seen' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'welcome_screen_seen_1_0_0' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'AES/GCM/NoPadding' app/src/main/java/com/mahmood/vpn/ConfigVault.kt
           grep -Fq 'AndroidKeyStore' app/src/main/java/com/mahmood/vpn/ConfigVault.kt
           grep -Fq 'private const val MAX_PROFILES = 20' app/src/main/java/com/mahmood/vpn/ProfileVault.kt
