@@ -40,6 +40,8 @@ internal object CountryBenchmarkStore {
             require(benchmark.jitterMs?.let { it.isFinite() && it >= 0.0 } == true)
             require(benchmark.failedProbePercent?.let { it.isFinite() && it in 0.0..100.0 } == true)
             require(benchmark.successfulProbes?.let { it in 1..7 } == true)
+            val expectedFailure = (7 - benchmark.successfulProbes!!) * 100.0 / 7.0
+            require(kotlin.math.abs(benchmark.failedProbePercent!! - expectedFailure) < 0.001)
         }
 
         val json = JSONObject()
@@ -80,21 +82,8 @@ internal object CountryBenchmarkStore {
 
     @Synchronized
     fun best(context: Context, networkType: String): CountryBenchmark? {
-        val results = recent(context, networkType).filter { benchmark ->
-            benchmark.jitterMs != null &&
-                benchmark.failedProbePercent != null &&
-                benchmark.successfulProbes != null
-        }
-        // Legacy measurements without quality samples remain readable but cannot
-        // participate in a quality-aware recommendation.
-        if (results.map { it.countryCode }.distinct().size < 2) return null
-        return results.sortedWith(
-            compareBy<CountryBenchmark> { it.failedProbePercent ?: Double.POSITIVE_INFINITY }
-                .thenBy { it.jitterMs ?: Double.POSITIVE_INFINITY }
-                .thenBy { it.latencyMs }
-                .thenByDescending { it.downloadMbps }
-                .thenByDescending { it.uploadMbps }
-        ).firstOrNull()
+        // Legacy and weak-probe measurements remain readable but cannot rank.
+        return CountryBenchmarkRanking.best(recent(context, networkType))
     }
 
     private fun isUsable(value: CountryBenchmark, networkType: String): Boolean {
@@ -112,9 +101,12 @@ internal object CountryBenchmarkStore {
         val hasAny = value.jitterMs != null ||
             value.failedProbePercent != null || value.successfulProbes != null
         if (!hasAny) return true // Backward-compatible legacy record.
-        return value.jitterMs?.let { it.isFinite() && it >= 0.0 } == true &&
-            value.failedProbePercent?.let { it.isFinite() && it in 0.0..100.0 } == true &&
-            value.successfulProbes?.let { it in 1..7 } == true
+        val jitterValid = value.jitterMs?.let { it.isFinite() && it >= 0.0 } == true
+        val failureValid = value.failedProbePercent?.let { it.isFinite() && it in 0.0..100.0 } == true
+        val successes = value.successfulProbes ?: return false
+        if (!jitterValid || !failureValid || successes !in 1..7) return false
+        val expectedFailure = (7 - successes) * 100.0 / 7.0
+        kotlin.math.abs(value.failedProbePercent!! - expectedFailure) < 0.001
     }
 
     private fun parse(json: JSONObject): CountryBenchmark = CountryBenchmark(
