@@ -3179,6 +3179,13 @@ class MainActivity : Activity() {
     }
 
     private fun restoreEncryptedBackup(uri: Uri, passphrase: CharArray) {
+        if (isProfileEditInProgress || VpnRuntime.isUp || isStarting || isDisconnecting) {
+            passphrase.fill('\\u0000')
+            Toast.makeText(this, "اقطع اتصال VPN وانتظر انتهاء أي تعديل قبل الاستعادة.", Toast.LENGTH_LONG).show()
+            return
+        }
+        isProfileEditInProgress = true
+        refreshActions()
         executor.execute {
             try {
                 if (VpnRuntime.isUp || isStarting || isDisconnecting) throw IOException("قطع اتصال VPN قبل الاستعادة")
@@ -3202,6 +3209,7 @@ class MainActivity : Activity() {
                 }
                 ProfileVault.replaceAll(this, payload.profiles, payload.activeProfileId)
                 runOnUiThread {
+                    isProfileEditInProgress = false
                     pendingConfig = null
                     activeProfileId = payload.activeProfileId
                     restoreSavedConfiguration()
@@ -3212,6 +3220,8 @@ class MainActivity : Activity() {
                 }
             } catch (error: Exception) {
                 runOnUiThread {
+                    isProfileEditInProgress = false
+                    refreshActions()
                     Toast.makeText(this, "فشلت الاستعادة؛ لم تُستبدل الملفات: " + (error.message ?: "خطأ"), Toast.LENGTH_LONG).show()
                 }
             } finally {
