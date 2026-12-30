@@ -2,7 +2,7 @@
 
 Native Android WireGuard client by AL-AARAG SYSTEMS.
 
-## Release candidate 1.1.1 — guarded tunnel recovery, security center, and diagnostics
+## Release candidate 1.2.0 — trustworthy network intelligence and guarded recovery
 
 - Refined Arabic RTL interface with a Midnight Titanium palette: graphite backgrounds, layered slate surfaces, titanium text, and restrained cyan accents.
 - Five native bottom-navigation tabs: Home, Countries, Profiles, Performance/Diagnostics, and Security, with custom vector icons and selected-state feedback.
@@ -30,6 +30,9 @@ Native Android WireGuard client by AL-AARAG SYSTEMS.
 - Arabic first-run welcome screen with a clear start action and local-processing notice.
 - Encrypted local WireGuard profile persistence using AES-256-GCM and a non-exportable Android Keystore key; retained across disconnects and app restarts.
 - Live RX/TX throughput derived from WireGuard GoBackend peer counters, separate from active speed-test results.
+- Seven bounded HTTP latency probes report median response time, sequential-sample jitter, and failed-probe percentage. These are application-layer HTTP probe metrics, not ICMP packet-loss measurements.
+- Country benchmark admission verifies that the VPN app itself is routed through the tunnel, both IP families have default routes, the same underlying Android Network handle remains active, and the tunnel lifecycle generation does not change during the test.
+- Split-tunnel diagnostics explicitly distinguish included, excluded, and unknown app routing. Ambiguous or unreadable rules are not treated as proof of VPN routing.
 - Download/upload/latency speed test against the dedicated endpoint at https://mahmood-vpn-speedtest.deve-mahmood1.workers.dev, with manual initiation and bounded transfers.
 - Network configuration diagnostics for AllowedIPs coverage, DNS configuration, and MTU; the app does not silently rewrite server settings.
 - Optional per-app split tunneling using WireGuard's native IncludedApplications / ExcludedApplications config attributes and Android VpnService allowed/disallowed application rules. Rules are saved inside the encrypted profile and only take effect after reconnecting.
@@ -50,7 +53,8 @@ The app invokes the real WireGuard backend to create and stop an Android VPN tun
 - CYBER / cipher-core is not linked into this APK yet. Its current package is a platform-neutral TypeScript core; its documented WireGuard adapter is configuration-validation-only, and its native Android Keystore attestation bridge is not shipped. Do not bypass its trust gate or label an unverified tunnel as authenticated.
 - The app does not silently enable Android Lockdown. For a system-enforced kill switch, the user must enable Android Always-on VPN and Block connections without VPN in system settings. This must be verified on the device.
 - DNS resolver observation is an external diagnostic. It does not prove that every app, browser DoH implementation, or Android Private DNS path is leak-free. Resolver results must be interpreted against the DNS provider the user expects.
-- IPv4/IPv6 address comparison and DNS resolver observation are tests, not a guarantee of leak protection. Physical-device routing, split-tunnel behavior, network handoff, Lockdown, and MTU performance still require device-level testing.
+- IPv4/IPv6 address comparison and DNS resolver observation are tests, not a guarantee of leak protection.
+- HTTP probe failure percentage is not ICMP packet loss and does not establish loss across every app or protocol. Physical-device routing, split-tunnel behavior, network handoff, Lockdown, and MTU performance still require device-level testing.
 - Imported configuration is persisted only as AES-GCM ciphertext in app-private storage. The AES key is generated and held by Android Keystore and is not included in the repository or exported by the app.
 - Speed tests send bounded measurement payloads to the dedicated Cloudflare Worker endpoint; tests are manual and do not run automatically. The endpoint caps individual transfers at 8 MiB and applies a best-effort per-IP rolling request/byte budget.
 - QR text and private keys are never sent to the QR scanner or written to app logs. Keep server configs, private keys, credentials, and signing keys out of this repository.
