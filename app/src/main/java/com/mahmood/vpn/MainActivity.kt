@@ -2230,7 +2230,10 @@ class MainActivity : Activity() {
                     "هل تريد حفظه ضمن دولة ${detected.arabicName} بدلاً من الدولة التي اخترتها؟"
             )
             .setPositiveButton("نعم، انقله إلى ${detected.arabicName}") { _, _ ->
-                if (allowProfileImport()) saveCountryProfile(detected, parsed)
+                if (allowProfileImport()) {
+                    saveCountryProfile(detected, parsed)
+                    showTab(TAB_COUNTRIES, true)
+                }
             }
             .setNegativeButton("إلغاء") { _, _ ->
                 pendingCountryQrLocation = null
