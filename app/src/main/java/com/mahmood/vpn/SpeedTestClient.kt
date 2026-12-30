@@ -73,8 +73,8 @@ internal object SpeedTestClient {
         } finally {
             downloadConnection.disconnect()
         }
-        val downloadElapsed = (System.nanoTime() - downloadStarted).coerceAtLeast(1L)
-        val downloadMbps = ThroughputMetrics.megabitsPerSecond(DOWNLOAD_BYTES.toLong(), downloadElapsed)
+        val downloadElapsedNanos = (System.nanoTime() - downloadStarted).coerceAtLeast(1L)
+        val downloadMbps = ThroughputMetrics.megabitsPerSecond(DOWNLOAD_BYTES.toLong(), downloadElapsedNanos)
 
         val payload = ByteArray(UPLOAD_BYTES)
         var randomState = 0x13579BDF
@@ -106,8 +106,8 @@ internal object SpeedTestClient {
         } finally {
             uploadConnection.disconnect()
         }
-        val uploadElapsed = (System.nanoTime() - uploadStarted).coerceAtLeast(1L)
-        val uploadMbps = ThroughputMetrics.megabitsPerSecond(UPLOAD_BYTES.toLong(), uploadElapsed)
+        val uploadElapsedNanos = (System.nanoTime() - uploadStarted).coerceAtLeast(1L)
+        val uploadMbps = ThroughputMetrics.megabitsPerSecond(UPLOAD_BYTES.toLong(), uploadElapsedNanos)
 
         return SpeedTestResult(
             latencyMs = latency,
