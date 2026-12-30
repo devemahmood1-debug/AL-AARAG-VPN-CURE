@@ -210,7 +210,7 @@ class ThroughputMetricsTest {
     }
 
     @Test(expected = IllegalArgumentException::class)
-    fun rejectsZeroElapsedTime {
+    fun rejectsZeroElapsedTime() {
         ThroughputMetrics.megabitsPerSecond(1_000L, 0L)
     }
 }
