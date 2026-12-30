@@ -123,8 +123,8 @@ jobs:
           grep -Fq 'registerDefaultNetworkCallback' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'private fun chooseMtuPreset()' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'private fun confirmDnsLeakTest()' app/src/main/java/com/mahmood/vpn/MainActivity.kt
-          grep -Fq 'https://dnsleak.dev/api/new' app/src/main/java/com/mahmood/vpn/DnsLeakTester.kt
-          grep -Fq 'InetAddress.getAllByName(host)' app/src/main/java/com/mahmood/vpn/DnsLeakTester.kt
+          grep -Fq 'https://dnsleak.dev' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'Intent.createChooser(browserIntent' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'PBKDF2_ITERATIONS = 600_000' app/src/main/java/com/mahmood/vpn/EncryptedBackup.kt
           grep -Fq 'AES/GCM/NoPadding' app/src/main/java/com/mahmood/vpn/EncryptedBackup.kt
           grep -Fq 'fun replaceAll(context: Context' app/src/main/java/com/mahmood/vpn/ProfileVault.kt
