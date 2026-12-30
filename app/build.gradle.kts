@@ -11,8 +11,8 @@ android {
         applicationId = "com.mahmood.vpn"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 6
+        versionName = "0.6.0"
     }
 
     compileOptions {
@@ -24,4 +24,5 @@ android {
 
 dependencies {
     implementation("com.wireguard.android:tunnel:1.0.20260102")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 }

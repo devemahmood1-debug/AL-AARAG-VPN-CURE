@@ -26,9 +26,8 @@ class VpnNotificationService : Service() {
         }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        return START_NOT_STICKY
-    }
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int =
+        START_NOT_STICKY
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -57,7 +56,7 @@ class VpnNotificationService : Service() {
         )
 
         return Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setSmallIcon(R.drawable.ic_stat_vpn)
             .setContentTitle("MAHMOOD VPN")
             .setContentText("نفق WireGuard نشط")
             .setCategory(Notification.CATEGORY_SERVICE)
