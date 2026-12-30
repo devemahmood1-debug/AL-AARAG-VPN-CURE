@@ -910,20 +910,21 @@ class MainActivity : Activity() {
         val flag: String,
         val arabicName: String,
         val englishName: String,
+        val countryCode: String,
         val aliases: List<String>
     )
 
     private val protonFreeLocations = listOf(
-        ProtonLocation("🇳🇱", "هولندا", "Netherlands", listOf("netherlands", "holland", "هولندا")),
-        ProtonLocation("🇯🇵", "اليابان", "Japan", listOf("japan", "اليابان")),
-        ProtonLocation("🇷🇴", "رومانيا", "Romania", listOf("romania", "رومانيا")),
-        ProtonLocation("🇵🇱", "بولندا", "Poland", listOf("poland", "بولندا")),
-        ProtonLocation("🇳🇴", "النرويج", "Norway", listOf("norway", "النرويج")),
-        ProtonLocation("🇨🇭", "سويسرا", "Switzerland", listOf("switzerland", "سويسرا")),
-        ProtonLocation("🇸🇬", "سنغافورة", "Singapore", listOf("singapore", "سنغافورة")),
-        ProtonLocation("🇲🇽", "المكسيك", "Mexico", listOf("mexico", "المكسيك")),
-        ProtonLocation("🇨🇦", "كندا", "Canada", listOf("canada", "كندا")),
-        ProtonLocation("🇺🇸", "الولايات المتحدة", "United States", listOf("unitedstates", "usa", "us", "الولاياتالمتحدة"))
+        ProtonLocation("🇳🇱", "هولندا", "Netherlands", "NL", listOf("netherlands", "holland", "هولندا")),
+        ProtonLocation("🇯🇵", "اليابان", "Japan", "JP", listOf("japan", "اليابان")),
+        ProtonLocation("🇷🇴", "رومانيا", "Romania", "RO", listOf("romania", "رومانيا")),
+        ProtonLocation("🇵🇱", "بولندا", "Poland", "PL", listOf("poland", "بولندا")),
+        ProtonLocation("🇳🇴", "النرويج", "Norway", "NO", listOf("norway", "النرويج")),
+        ProtonLocation("🇨🇭", "سويسرا", "Switzerland", "CH", listOf("switzerland", "سويسرا")),
+        ProtonLocation("🇸🇬", "سنغافورة", "Singapore", "SG", listOf("singapore", "سنغافورة")),
+        ProtonLocation("🇲🇽", "المكسيك", "Mexico", "MX", listOf("mexico", "المكسيك")),
+        ProtonLocation("🇨🇦", "كندا", "Canada", "CA", listOf("canada", "كندا")),
+        ProtonLocation("🇺🇸", "الولايات المتحدة", "United States", "US", listOf("unitedstates", "usa", "us", "الولاياتالمتحدة"))
     )
 
     private fun normalizeLocationName(value: String): String =
@@ -936,7 +937,11 @@ class MainActivity : Activity() {
         val aliases = location.aliases.map(::normalizeLocationName)
         return profiles.filter { profile ->
             val name = normalizeLocationName(profile.name)
-            aliases.any { alias ->
+            val protonServerSuffix = Regex(
+                "(?:^|[^A-Z])" + Regex.escape(location.countryCode) + "(?:-[A-Z0-9]+)*$",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(profile.name)
+            protonServerSuffix || aliases.any { alias ->
                 name == alias || name.startsWith(alias + "server") ||
                     name.startsWith(alias + "node") ||
                     (name.startsWith(alias) && name.removePrefix(alias).all { it.isDigit() })
