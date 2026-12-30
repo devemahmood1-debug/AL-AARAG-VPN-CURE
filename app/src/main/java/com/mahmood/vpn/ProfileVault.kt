@@ -84,6 +84,34 @@ internal object ProfileVault {
         return additions
     }
 
+    /**
+     * Replaces the complete vault only after the caller has fully authenticated and
+     * validated every imported profile. The encrypted envelope is committed first;
+     * active-profile metadata is then committed separately, with safe first-profile
+     * fallback if that metadata write fails.
+     */
+    @Synchronized
+    @Throws(Exception::class)
+    fun replaceAll(context: Context, profiles: List<Profile>, activeId: String?) {
+        if (profiles.size > MAX_PROFILES) throw IOException("Maximum of 20 profiles reached")
+        val ids = HashSet<String>()
+        profiles.forEach { profile ->
+            if (profile.id.isBlank() || !ids.add(profile.id) || profile.name.isBlank() ||
+                profile.name.length > 40 || profile.configText.isBlank() ||
+                profile.configText.toByteArray(Charsets.UTF_8).size > MAX_PROFILE_BYTES) {
+                throw IOException("Invalid imported profile")
+            }
+        }
+        val total = profiles.sumOf { it.configText.toByteArray(Charsets.UTF_8).size }
+        if (total > MAX_TOTAL_BYTES) throw IOException("Profile vault exceeds 2 MiB")
+        val selected = activeId?.takeIf { id -> profiles.any { it.id == id } } ?: profiles.firstOrNull()?.id
+        writeAll(context, profiles)
+        if (!context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString("active_profile_id", selected).commit()) {
+            throw IOException("Encrypted profiles were saved but active profile metadata could not be updated")
+        }
+    }
+
     @Synchronized
     @Throws(Exception::class)
     fun setActive(context: Context, id: String) {
