@@ -84,7 +84,7 @@ jobs:
           grep -Fq 'private fun profilesForLocation(' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'setOnClickListener { chooseProtonLocation(location) }' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'ملف محفوظ' app/src/main/java/com/mahmood/vpn/MainActivity.kt
-          grep -Fq 'اسم الملف لا يضمن موقع الخروج' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'اسم الدولة لا يثبت موقع الخروج' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'private fun allowProfileImport(): Boolean' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           test "$(grep -Fc 'if (!allowProfileImport()) return' app/src/main/java/com/mahmood/vpn/MainActivity.kt)" -ge 4
           grep -Fq 'SpeedTestClient.run' app/src/main/java/com/mahmood/vpn/MainActivity.kt
