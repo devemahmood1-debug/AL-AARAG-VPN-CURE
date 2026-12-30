@@ -2599,7 +2599,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         pendingBackupBytes?.fill(0)
         pendingBackupBytes = null
-        pendingRestorePassphrase?.fill('\\u0000')
+        pendingRestorePassphrase?.fill('\u0000')
         pendingRestorePassphrase = null
         handler.removeCallbacks(handshakePoll)
         if (VpnRuntime.stateListener === tunnelStateListener) {
