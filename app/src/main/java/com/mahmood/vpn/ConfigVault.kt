@@ -31,9 +31,13 @@ internal object ConfigVault {
         }
 
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
-        cipher.updateAAD(aad)
-        val ciphertext = cipher.doFinal(plaintext)
+        val ciphertext = try {
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+            cipher.updateAAD(aad)
+            cipher.doFinal(plaintext)
+        } finally {
+            plaintext.fill(0)
+        }
         val iv = cipher.iv ?: throw IOException("Missing GCM nonce")
 
         val committed = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
@@ -63,8 +67,12 @@ internal object ConfigVault {
         cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(TAG_BITS, iv))
         cipher.updateAAD(aad)
         val plaintext = cipher.doFinal(ciphertext)
-        if (plaintext.size > MAX_PLAINTEXT_BYTES) throw IOException("Profile exceeds size limit")
-        return plaintext.toString(Charsets.UTF_8)
+        try {
+            if (plaintext.size > MAX_PLAINTEXT_BYTES) throw IOException("Profile exceeds size limit")
+            return plaintext.toString(Charsets.UTF_8)
+        } finally {
+            plaintext.fill(0)
+        }
     }
 
     @Synchronized
