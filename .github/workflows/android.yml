@@ -99,7 +99,7 @@ jobs:
           grep -Fq 'manager.allNetworks' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'تم الاتصال عبر ملف' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'VpnRuntime.activeCountryName' app/src/main/java/com/mahmood/vpn/VpnNotificationService.kt
-          grep -Fq 'CountryBenchmarkStore.recent' app/src/main/java/com/mahmood/vpn/CountryBenchmarkStore.kt
+          grep -Fq 'fun recent(context: Context, networkType: String)' app/src/main/java/com/mahmood/vpn/CountryBenchmarkStore.kt
           grep -Fq 'private const val MAX_AGE_MS = 7L' app/src/main/java/com/mahmood/vpn/CountryBenchmarkStore.kt
           test -s app/src/main/res/drawable/ic_nav_home.xml
           test -s app/src/main/res/drawable/ic_nav_globe.xml
