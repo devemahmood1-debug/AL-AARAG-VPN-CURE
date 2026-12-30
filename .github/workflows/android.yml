@@ -70,6 +70,8 @@ jobs:
           grep -Fq 'private const val MAX_PROFILES = 20' app/src/main/java/com/mahmood/vpn/ProfileVault.kt
           grep -Fq 'AES/GCM/NoPadding' app/src/main/java/com/mahmood/vpn/ProfileVault.kt
           grep -Fq 'AndroidKeyStore' app/src/main/java/com/mahmood/vpn/ProfileVault.kt
+          grep -Fq 'pendingImportName = location.second' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private var pendingImportName: String? = null' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'buildSavedProfilesAction' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'ProfileVault.setActive' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'private fun allowProfileImport(): Boolean' app/src/main/java/com/mahmood/vpn/MainActivity.kt
