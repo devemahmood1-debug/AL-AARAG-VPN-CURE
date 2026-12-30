@@ -97,6 +97,7 @@ internal object VpnRuntime {
     @Volatile var activeCountryName: String? = null
     @Volatile var isUp: Boolean = false
     @Volatile var stateListener: ((Tunnel.State) -> Unit)? = null
+    val lifecycle = TunnelLifecycle()
 
     fun attach(context: Context) {
         appContext = context.applicationContext
@@ -106,8 +107,13 @@ internal object VpnRuntime {
         override fun getName(): String = "mahmood-vpn"
 
         override fun onStateChange(newState: Tunnel.State) {
-            isUp = newState == Tunnel.State.UP
-            if (isUp) {
+            val reportedUp = newState == Tunnel.State.UP
+            // Ignore transient DOWN during a pending UP request and stale UP
+            // callbacks after a manual stop request.
+            if (!lifecycle.observeBackendState(reportedUp)) return
+            isUp = reportedUp
+
+            if (reportedUp) {
                 appContext?.let { context ->
                     try {
                         context.startForegroundService(Intent(context, VpnNotificationService::class.java))
@@ -153,6 +159,7 @@ class MainActivity : Activity() {
     private val bottomNavEntries = mutableListOf<BottomNavEntry>()
     private var currentTab = TAB_HOME
     private var autoReconnectCallback: ConnectivityManager.NetworkCallback? = null
+    private var isActivityResumed = false
     private var baselineIpv4: String? = null
     private var baselineIpv6: String? = null
     private var ipCheckStatus: TextView? = null
@@ -237,6 +244,7 @@ class MainActivity : Activity() {
         } else {
             backgroundedAtMs = null
         }
+        isActivityResumed = true
         VpnRuntime.stateListener = tunnelStateListener
         if (::tunnelState.isInitialized) {
             applyTunnelState(if (VpnRuntime.isUp) Tunnel.State.UP else Tunnel.State.DOWN)
@@ -354,6 +362,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        isActivityResumed = false
         if (hasEnteredApp && isAppLockEnabled() && !isUnlockPromptActive) {
             backgroundedAtMs = SystemClock.elapsedRealtime()
         }
@@ -1731,8 +1740,13 @@ class MainActivity : Activity() {
             if (!wasUp) scheduleHandshakeCheck()
         } else {
             if (!isDisconnecting) isStarting = false
-            tunnelState.text = if (isDisconnecting) "جارٍ قطع الاتصال…" else "غير متصل"
-            tunnelState.setTextColor(if (isDisconnecting) cyan else silver)
+            val waitingForRecovery = VpnRuntime.lifecycle.canAttemptRecovery() && isAutoReconnectEnabled()
+            tunnelState.text = when {
+                isDisconnecting -> "جارٍ قطع الاتصال…"
+                waitingForRecovery -> "انقطع الاتصال · بانتظار الشبكة"
+                else -> "غير متصل"
+            }
+            tunnelState.setTextColor(if (isDisconnecting || waitingForRecovery) cyan else silver)
             shieldView.setConnected(false)
             handler.removeCallbacks(handshakePoll)
             lastRxBytes = null
@@ -1743,7 +1757,13 @@ class MainActivity : Activity() {
                 liveDownloadState.text = "0.0 Mbps"
                 liveUploadState.text = "0.0 Mbps"
             }
-            if (!isDisconnecting) handshakeState.text = "بانتظار البيانات"
+            if (!isDisconnecting) {
+                handshakeState.text = if (waitingForRecovery) {
+                    "ستبدأ محاولة الاستعادة عند عودة الشبكة"
+                } else {
+                    "بانتظار البيانات"
+                }
+            }
         }
         if (::speedTestStatus.isInitialized) {
             speedTestStatus.text = if (isUp) {
@@ -1849,7 +1869,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun startTunnel() {
+    private fun startTunnel(recovery: Boolean = false) {
         if (isProfileEditInProgress) {
             Toast.makeText(this, "انتظر انتهاء حفظ إعدادات الاتصال.", Toast.LENGTH_LONG).show()
             return
@@ -1859,6 +1879,12 @@ class MainActivity : Activity() {
             Toast.makeText(this, "أضف ملف WireGuard أولاً", Toast.LENGTH_SHORT).show()
             return
         }
+
+        val operationToken = if (recovery) {
+            VpnRuntime.lifecycle.beginRecoveryConnect()
+        } else {
+            VpnRuntime.lifecycle.beginUserConnect()
+        } ?: return
 
         updateVpnRuntimeProfileIdentity()
         isStarting = true
@@ -1872,6 +1898,8 @@ class MainActivity : Activity() {
                 val state = VpnRuntime.backend(applicationContext)
                     .setState(VpnRuntime.tunnel, Tunnel.State.UP, parsed)
                 check(state == Tunnel.State.UP) { "WireGuard did not enter UP state" }
+                VpnRuntime.lifecycle.completeConnect(operationToken)
+                VpnRuntime.isUp = true
 
                 runOnUiThread {
                     isStarting = false
@@ -1894,18 +1922,33 @@ class MainActivity : Activity() {
                     refreshCountryTabIfVisible()
                 }
             } catch (_: Exception) {
-                VpnRuntime.activeConfig = null
-                VpnRuntime.isUp = false
+                VpnRuntime.lifecycle.failConnect(operationToken, VpnRuntime.isUp)
+                if (!VpnRuntime.isUp) {
+                    VpnRuntime.activeConfig = null
+                    VpnRuntime.activeCountryName = null
+                    applicationContext.stopService(Intent(applicationContext, VpnNotificationService::class.java))
+                }
                 runOnUiThread {
                     isStarting = false
-                    isUp = false
-                    tunnelState.text = "تعذّر تشغيل النفق"
-                    tunnelState.setTextColor(danger)
-                    configState.text = "فشل التشغيل؛ تحقق من الملف وصلاحية VPN"
-                    configState.setTextColor(danger)
-                    shieldView.setConnected(false)
+                    isUp = VpnRuntime.isUp
+                    if (isUp) {
+                        tunnelState.text = "متصل"
+                        tunnelState.setTextColor(Color.rgb(103, 211, 176))
+                        configState.text = "النفق ما زال نشطاً؛ تعذّر تأكيد اكتمال العملية"
+                        configState.setTextColor(cyan)
+                    } else {
+                        tunnelState.text = "تعذّر تشغيل النفق"
+                        tunnelState.setTextColor(danger)
+                        configState.text = "فشل التشغيل؛ تحقق من الملف وصلاحية VPN"
+                        configState.setTextColor(danger)
+                    }
+                    shieldView.setConnected(isUp)
                     refreshActions()
-                    Toast.makeText(this, "فشل تشغيل نفق WireGuard", Toast.LENGTH_LONG).show()
+                    Toast.makeText(
+                        this,
+                        if (isUp) "النفق ما زال متصلاً" else "فشل تشغيل نفق WireGuard",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
             }
         }
@@ -1913,6 +1956,7 @@ class MainActivity : Activity() {
 
     private fun disconnectTunnel() {
         if (!isUp || isDisconnecting) return
+        val operationToken = VpnRuntime.lifecycle.beginManualDisconnect() ?: return
 
         isDisconnecting = true
         tunnelState.text = "جارٍ قطع الاتصال…"
@@ -1924,7 +1968,11 @@ class MainActivity : Activity() {
                 val state = VpnRuntime.backend(applicationContext)
                     .setState(VpnRuntime.tunnel, Tunnel.State.DOWN, null)
                 check(state == Tunnel.State.DOWN) { "WireGuard did not enter DOWN state" }
+                VpnRuntime.lifecycle.completeDisconnect(operationToken)
+                VpnRuntime.isUp = false
                 VpnRuntime.activeConfig = null
+                VpnRuntime.activeCountryName = null
+                applicationContext.stopService(Intent(applicationContext, VpnNotificationService::class.java))
                 runOnUiThread {
                     isDisconnecting = false
                     isStarting = false
@@ -1938,6 +1986,7 @@ class MainActivity : Activity() {
                     refreshActions()
                 }
             } catch (_: Exception) {
+                VpnRuntime.lifecycle.failDisconnect(operationToken, VpnRuntime.isUp)
                 runOnUiThread {
                     isDisconnecting = false
                     isUp = VpnRuntime.isUp
@@ -2714,7 +2763,7 @@ class MainActivity : Activity() {
             if (isAppLockEnabled()) "مفعّل • تحقق عند التشغيل وبعد 30 ثانية بالخلفية" else "متوقف • فعّله لحماية فتح التطبيق",
             "تفعيل / إيقاف") { toggleAppLock() }, matchWrap().apply { topMargin = dp(16) })
         page.addView(makeSecurityCard("إعادة الاتصال بعد تبديل الشبكة",
-            if (isAutoReconnectEnabled()) "مفعّلة أثناء بقاء التطبيق في الذاكرة" else "متوقفة",
+            if (isAutoReconnectEnabled()) "مفعّلة أثناء بقاء التطبيق في الواجهة؛ تعالج الانقطاع غير المتوقع فقط" else "متوقفة",
             "تغيير") { toggleAutoReconnect() }, matchWrap().apply { topMargin = dp(9) })
         page.addView(makeSecurityCard("Always-on VPN و Lockdown",
             "إعدادات النظام هي التي تفرض منع المرور خارج VPN. لا يستطيع التطبيق تفعيل Lockdown بصمت.",
@@ -2887,8 +2936,11 @@ class MainActivity : Activity() {
                 if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ||
                     caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
                 handler.postDelayed({
-                    if (isAutoReconnectEnabled() && !VpnRuntime.isUp && !isStarting &&
-                        !isDisconnecting && !isProfileEditInProgress && pendingConfig != null) startTunnel()
+                    if (isActivityResumed && isAutoReconnectEnabled() &&
+                        VpnRuntime.lifecycle.canAttemptRecovery() && !isStarting &&
+                        !isDisconnecting && !isProfileEditInProgress && pendingConfig != null) {
+                        startTunnel(recovery = true)
+                    }
                 }, 1400L)
             }
         }
