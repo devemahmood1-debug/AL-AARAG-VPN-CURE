@@ -77,17 +77,18 @@ internal object SplitTunnelRouting {
 internal object CountryBenchmarkRanking {
     private const val HTTP_PROBE_COUNT = 7
 
+    fun isEligible(value: CountryBenchmark): Boolean =
+        value.countryCode.matches(Regex("[A-Z]{2}")) &&
+            value.latencyMs.isFinite() && value.latencyMs > 0.0 &&
+            value.downloadMbps.isFinite() && value.downloadMbps > 0.0 &&
+            value.uploadMbps.isFinite() && value.uploadMbps > 0.0 &&
+            value.jitterMs?.let { it.isFinite() && it >= 0.0 } == true &&
+            value.failedProbePercent?.let { it.isFinite() && it in 0.0..100.0 } == true &&
+            value.successfulProbes?.let { it in 5..HTTP_PROBE_COUNT } == true &&
+            isConsistentFailureRate(value)
+
     fun best(benchmarks: List<CountryBenchmark>): CountryBenchmark? {
-        val eligible = benchmarks.filter { value ->
-            value.countryCode.matches(Regex("[A-Z]{2}")) &&
-                value.latencyMs.isFinite() && value.latencyMs > 0.0 &&
-                value.downloadMbps.isFinite() && value.downloadMbps > 0.0 &&
-                value.uploadMbps.isFinite() && value.uploadMbps > 0.0 &&
-                value.jitterMs?.let { it.isFinite() && it >= 0.0 } == true &&
-                value.failedProbePercent?.let { it.isFinite() && it in 0.0..100.0 } == true &&
-                value.successfulProbes?.let { it in 5..HTTP_PROBE_COUNT } == true &&
-                isConsistentFailureRate(value)
-        }
+        val eligible = benchmarks.filter(::isEligible)
         if (eligible.map { it.countryCode }.distinct().size < 2) return null
 
         return eligible.sortedWith(
