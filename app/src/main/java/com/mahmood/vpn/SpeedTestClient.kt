@@ -109,7 +109,7 @@ internal object SpeedTestClient {
             instanceFollowRedirects = false
             setRequestProperty("Cache-Control", "no-store")
             setRequestProperty("Accept-Encoding", "identity")
-            setRequestProperty("User-Agent", "MAHMOOD-VPN-Android/0.6.0")
+            setRequestProperty("User-Agent", "MAHMOOD-VPN-Android/1.0.0")
         }
     }
 }
