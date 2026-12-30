@@ -1665,13 +1665,24 @@ class MainActivity : Activity() {
                 if (connected) 0xFF79D8B5.toInt() else if (ready) cyan else muted,true
             ).apply { setPadding(0,dp(7),0,0) },matchWrap())
             if (recommended) {
-                addView(makeText("★ موصى بها",8,0xFFE7C98E.toInt(),true)
+                addView(makeText("★ موصى بها حسب جودة القياس",8,0xFFE7C98E.toInt(),true)
                     .apply { setPadding(0,dp(3),0,0) },matchWrap())
-            } else if (benchmark != null) {
-                addView(makeText(
-                    "${String.format(Locale.US,"%.1f",benchmark.downloadMbps)} Mbps · ${String.format(Locale.US,"%.0f",benchmark.latencyMs)} ms",
-                    8,muted,false
-                ).apply { setPadding(0,dp(3),0,0) },matchWrap())
+            }
+            if (benchmark != null) {
+                val hasQuality = benchmark.jitterMs != null &&
+                    benchmark.failedProbePercent != null &&
+                    benchmark.successfulProbes != null
+                val summary = if (hasQuality) {
+                    "${String.format(Locale.US,"%.1f",benchmark.downloadMbps)} Mbps · " +
+                        "${String.format(Locale.US,"%.0f",benchmark.latencyMs)} ms\n" +
+                        "تذبذب ${String.format(Locale.US,"%.1f",benchmark.jitterMs!!)} ms · " +
+                        "فشل HTTP ${String.format(Locale.US,"%.0f",benchmark.failedProbePercent!!)}%"
+                } else {
+                    "قياس سابق: ${String.format(Locale.US,"%.1f",benchmark.downloadMbps)} Mbps · " +
+                        "${String.format(Locale.US,"%.0f",benchmark.latencyMs)} ms"
+                }
+                addView(makeText(summary,8,muted,false)
+                    .apply { setPadding(0,dp(3),0,0) },matchWrap())
             }
             contentDescription = "${location.arabicName}, ${if (ready) "ملف محفوظ" else "لا يوجد ملف"}${if (connected) ", متصل الآن" else ""}"
             setOnClickListener { chooseProtonLocation(location) }
