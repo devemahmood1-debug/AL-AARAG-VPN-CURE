@@ -170,6 +170,8 @@ class MainActivity : Activity() {
     private lateinit var homeProfileNameText: TextView
     private lateinit var homeProfileStatusText: TextView
 
+    private data class UnderlyingNetworkSnapshot(val type: String, val handle: Long)
+
     private data class BottomNavEntry(
         val tab: Int,
         val root: LinearLayout,
@@ -197,6 +199,10 @@ class MainActivity : Activity() {
 
     private var isSpeedTestRunning = false
     private var speedTestStartNetworkType: String? = null
+    private var speedTestStartNetworkHandle: Long? = null
+    private var speedTestTunnelGeneration: Long? = null
+    private var speedTestStartedWithVpn = false
+    private var speedTestAppRouteAtStart: Boolean? = null
     private var lastRxBytes: Long? = null
     private var lastTxBytes: Long? = null
     private var lastStatsAtMs: Long? = null
@@ -848,7 +854,12 @@ class MainActivity : Activity() {
             fullV6 -> "توجيه IPv6 كامل فقط؛ راجع تغطية IPv4"
             else -> "توجيه جزئي؛ بعض الحركة قد لا تمر عبر النفق"
         }
-        routeDiagnosticsState.text = "التوجيه: " + routeLabel
+        val appRouteLabel = when (currentAppVpnRoutingStatus()) {
+            true -> "تطبيق MAHMOOD VPN يمر عبر النفق"
+            false -> "تطبيق MAHMOOD VPN مستثنى عبر Split Tunneling"
+            null -> "تعذّر التحقق من مسار التطبيق"
+        }
+        routeDiagnosticsState.text = "التوجيه: " + routeLabel + "\n" + appRouteLabel
 
         val dns = config.getInterface().getDnsServers()
         dnsDiagnosticsState.text = if (dns.isEmpty()) {
@@ -868,14 +879,21 @@ class MainActivity : Activity() {
     private fun runSpeedTest() {
         if (isSpeedTestRunning || !::speedTestButton.isInitialized) return
         isSpeedTestRunning = true
-        speedTestStartNetworkType = currentNetworkType()
+        val startNetwork = currentUnderlyingNetworkSnapshot()
+        speedTestStartNetworkType = startNetwork?.type
+        speedTestStartNetworkHandle = startNetwork?.handle
+        speedTestTunnelGeneration = VpnRuntime.lifecycle.snapshot().generation
+        speedTestStartedWithVpn = VpnRuntime.isUp && isUp
+        speedTestAppRouteAtStart = if (speedTestStartedWithVpn) currentAppVpnRoutingStatus() else null
+
         speedTestButton.isEnabled = false
         speedTestButton.alpha = .65f
         speedTestButton.text = "جارٍ قياس الاتصال…"
-        speedTestStatus.text = if (isUp) {
-            "القياس أثناء اتصال VPN ويخضع لقواعد AllowedIPs."
-        } else {
-            "قياس سرعة الشبكة الأساسية دون VPN."
+        speedTestStatus.text = when {
+            !speedTestStartedWithVpn -> "قياس سرعة الشبكة الأساسية دون VPN."
+            speedTestAppRouteAtStart == true -> "القياس بدأ مع تطبيق موجّه عبر VPN؛ يجري التحقق من ثبات المسار."
+            speedTestAppRouteAtStart == false -> "التطبيق مستثنى من VPN؛ سيقيس الاختبار مسار التطبيق الحالي ولن يُستخدم لترشيح الدول."
+            else -> "تعذّر التحقق من مسار التطبيق؛ لن تُستخدم النتيجة لترشيح الدول."
         }
 
         speedTestExecutor.execute {
@@ -885,13 +903,38 @@ class MainActivity : Activity() {
                     measuredPingState.text = String.format(Locale.US, "%.0f ms", result.latencyMs)
                     measuredDownloadState.text = String.format(Locale.US, "%.1f Mbps", result.downloadMbps)
                     measuredUploadState.text = String.format(Locale.US, "%.1f Mbps", result.uploadMbps)
-                    val finishNetworkType = currentNetworkType()
-                    speedTestStatus.text = if (isUp) {
-                        saveBenchmarkIfEligible(result, speedTestStartNetworkType, finishNetworkType)
+
+                    val finishNetwork = currentUnderlyingNetworkSnapshot()
+                    val benchmarkStatus = if (speedTestStartedWithVpn) {
+                        saveBenchmarkIfEligible(
+                            result = result,
+                            startNetworkType = speedTestStartNetworkType,
+                            finishNetworkType = finishNetwork?.type ?: "other",
+                            startNetworkHandle = speedTestStartNetworkHandle,
+                            finishNetworkHandle = finishNetwork?.handle,
+                            startTunnelGeneration = speedTestTunnelGeneration,
+                            startedWithVpn = speedTestStartedWithVpn,
+                            appRoutedThroughVpnAtStart = speedTestAppRouteAtStart
+                        )
                     } else {
                         "اكتمل الاختبار دون VPN؛ لم يُستخدم لترشيح الدول."
                     }
+
+                    val qualitySummary = String.format(
+                        Locale.US,
+                        "جودة مجسّات HTTP: تذبذب %.1f ms • فشل %.0f%% (%d/%d ناجح)",
+                        result.jitterMs,
+                        result.failedProbePercent,
+                        result.successfulProbes,
+                        result.totalProbes
+                    )
+                    speedTestStatus.text = benchmarkStatus + "\n" + qualitySummary
+
                     speedTestStartNetworkType = null
+                    speedTestStartNetworkHandle = null
+                    speedTestTunnelGeneration = null
+                    speedTestStartedWithVpn = false
+                    speedTestAppRouteAtStart = null
                     isSpeedTestRunning = false
                     speedTestButton.isEnabled = true
                     speedTestButton.alpha = 1f
@@ -904,6 +947,11 @@ class MainActivity : Activity() {
                         is java.net.UnknownHostException -> "تعذّر حل اسم الخادم؛ افحص DNS واتصال الإنترنت."
                         else -> "فشل الاختبار: " + (error.message?.take(90) ?: "تعذّر الوصول إلى خادم القياس")
                     }
+                    speedTestStartNetworkType = null
+                    speedTestStartNetworkHandle = null
+                    speedTestTunnelGeneration = null
+                    speedTestStartedWithVpn = false
+                    speedTestAppRouteAtStart = null
                     isSpeedTestRunning = false
                     speedTestButton.isEnabled = true
                     speedTestButton.alpha = 1f
@@ -1303,37 +1351,44 @@ class MainActivity : Activity() {
      * A country selects only a locally saved profile whose user-assigned name matches it.
      * No server is fabricated and the label is not treated as proof of the exit location.
      */
-    private fun currentNetworkType(): String {
+    private fun currentUnderlyingNetworkSnapshot(): UnderlyingNetworkSnapshot? {
         val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val active = manager.activeNetwork
         val activeCapabilities = active?.let { manager.getNetworkCapabilities(it) }
-        val capabilities = if (activeCapabilities != null &&
+        val selected = if (active != null && activeCapabilities != null &&
             !activeCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
-            activeCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
-            activeCapabilities
+            activeCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
+            activeCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        ) {
+            active to activeCapabilities
         } else {
-            manager.allNetworks.mapNotNull { manager.getNetworkCapabilities(it) }
-                .filter {
-                    !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
-                        it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                        it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            manager.allNetworks.mapNotNull { network ->
+                val capabilities = manager.getNetworkCapabilities(network) ?: return@mapNotNull null
+                if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
+                    !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
+                    !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                ) return@mapNotNull null
+                network to capabilities
+            }.sortedBy { (_, capabilities) ->
+                when {
+                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 0
+                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> 1
+                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> 2
+                    else -> 3
                 }
-                .sortedBy {
-                    when {
-                        it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 0
-                        it.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> 1
-                        it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> 2
-                        else -> 3
-                    }
-                }.firstOrNull()
-        }
-        return when {
-            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "wifi"
-            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "mobile"
-            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true -> "ethernet"
+            }.firstOrNull()
+        } ?: return null
+
+        val type = when {
+            selected.second.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+            selected.second.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile"
+            selected.second.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
             else -> "other"
         }
+        return UnderlyingNetworkSnapshot(type, selected.first.networkHandle)
     }
+
+    private fun currentNetworkType(): String = currentUnderlyingNetworkSnapshot()?.type ?: "other"
 
     private fun networkTypeLabel(networkType: String): String = when (networkType) {
         "wifi" -> "Wi‑Fi"
@@ -1368,13 +1423,34 @@ class MainActivity : Activity() {
     private fun saveBenchmarkIfEligible(
         result: SpeedTestResult,
         startNetworkType: String?,
-        finishNetworkType: String
+        finishNetworkType: String,
+        startNetworkHandle: Long?,
+        finishNetworkHandle: Long?,
+        startTunnelGeneration: Long?,
+        startedWithVpn: Boolean,
+        appRoutedThroughVpnAtStart: Boolean?
     ): String {
-        if (!VpnRuntime.isUp || !isUp) {
-            return "لم تُستخدم النتيجة لترشيح الدول؛ الاختبار لم يجرِ عبر نفق نشط."
+        if (!startedWithVpn || !VpnRuntime.isUp || !isUp) {
+            return "لم تُستخدم النتيجة لترشيح الدول؛ النفق لم يبقَ نشطاً طوال القياس."
+        }
+        if (startTunnelGeneration == null ||
+            startTunnelGeneration != VpnRuntime.lifecycle.snapshot().generation
+        ) {
+            return "لم تُستخدم النتيجة؛ تغيّرت دورة حياة النفق أثناء القياس."
+        }
+        if (appRoutedThroughVpnAtStart != true || currentAppVpnRoutingStatus() != true) {
+            return "لم تُستخدم النتيجة؛ تعذّر إثبات أن تطبيق MAHMOOD VPN نفسه مرّ عبر النفق."
+        }
+        if (startNetworkHandle == null || finishNetworkHandle == null ||
+            startNetworkHandle != finishNetworkHandle
+        ) {
+            return "اكتمل الاختبار، لكن الشبكة الأساسية تغيّرت أو تعذّر التحقق من هويتها؛ لم نستخدمه للتوصية."
         }
         if (startNetworkType == null || startNetworkType != finishNetworkType) {
             return "اكتمل الاختبار، لكن تغيّر نوع الشبكة أثناء القياس؛ لم نستخدمه للتوصية."
+        }
+        if (result.successfulProbes < 5) {
+            return "القياس غير مستقر: نجحت ${result.successfulProbes} من ${result.totalProbes} مجسات فقط؛ لم نستخدمه للتوصية."
         }
         val config = VpnRuntime.activeConfig
             ?: return "لم تُحفظ النتيجة؛ تعذّر تحديد إعداد النفق النشط."
@@ -1387,7 +1463,7 @@ class MainActivity : Activity() {
         }
         val location = activeProtonLocation()
             ?: return "لم تُحفظ النتيجة؛ الملف النشط غير مصنّف ضمن دول Proton."
-        val networkType = currentNetworkType()
+        val networkType = finishNetworkType
         return try {
             CountryBenchmarkStore.save(this,CountryBenchmark(
                 countryCode = location.countryCode,
@@ -3057,12 +3133,14 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun isCurrentAppExcludedFromVpn(): Boolean {
-        val profile = runCatching { activeStoredProfile() }.getOrNull() ?: return false
+    private fun currentAppVpnRoutingStatus(): Boolean? {
+        val profile = runCatching { activeStoredProfile() }.getOrNull() ?: return null
         val included = interfaceOptionValues(profile.configText, "IncludedApplications")
         val excluded = interfaceOptionValues(profile.configText, "ExcludedApplications")
-        return (included.isNotEmpty() && packageName !in included) || packageName in excluded
+        return SplitTunnelRouting.isApplicationRouted(packageName, included, excluded)
     }
+
+    private fun isCurrentAppExcludedFromVpn(): Boolean = currentAppVpnRoutingStatus() != true
 
     private fun compareExitIp() {
         if (VpnRuntime.isUp && isCurrentAppExcludedFromVpn()) {
