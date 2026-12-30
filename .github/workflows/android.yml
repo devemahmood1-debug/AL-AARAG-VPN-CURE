@@ -75,6 +75,9 @@ jobs:
           grep -Fq 'ProfileVault.setActive' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'private fun chooseProtonLocation(location: ProtonLocation)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'private fun chooseCountryQrImage(location: ProtonLocation)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun promptCountryConfigText(location: ProtonLocation)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun parseAndSaveCountryConfigText(rawText: String, location: ProtonLocation)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun saveCountryProfile(location: ProtonLocation, parsed: Config)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'private fun parseAndSaveCountryQrImage(uri: Uri, location: ProtonLocation)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'private val pickCountryQrImage = 4107' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'ProfileVault.save(this, location.englishName, serialized)' app/src/main/java/com/mahmood/vpn/MainActivity.kt
