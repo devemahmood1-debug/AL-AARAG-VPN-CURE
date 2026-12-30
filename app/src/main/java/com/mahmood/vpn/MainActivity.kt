@@ -1479,7 +1479,7 @@ class MainActivity : Activity() {
                 successfulProbes = result.successfulProbes
             ))
             val qualityCount = CountryBenchmarkStore.recent(this,networkType)
-                .count { it.jitterMs != null && it.failedProbePercent != null && it.successfulProbes != null }
+                .count(CountryBenchmarkRanking::isEligible)
             if (qualityCount >= 2) {
                 "تم تحديث الترشيح بنتيجة ${location.arabicName}؛ أصبح لدينا قياسا جودة على الأقل على ${networkTypeLabel(networkType)}."
             } else {
@@ -1494,9 +1494,7 @@ class MainActivity : Activity() {
         val networkType = currentUnderlyingNetworkSnapshot()?.type
             ?.takeIf { it in setOf("wifi", "mobile", "ethernet") }
         val recent = networkType?.let { CountryBenchmarkStore.recent(this,it) }.orEmpty()
-        val qualityRecent = recent.filter {
-            it.jitterMs != null && it.failedProbePercent != null && it.successfulProbes != null
-        }
+        val qualityRecent = recent.filter(CountryBenchmarkRanking::isEligible)
         val best = networkType?.let { CountryBenchmarkStore.best(this,it) }
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1683,9 +1681,7 @@ class MainActivity : Activity() {
                     .apply { setPadding(0,dp(3),0,0) },matchWrap())
             }
             if (benchmark != null) {
-                val hasQuality = benchmark.jitterMs != null &&
-                    benchmark.failedProbePercent != null &&
-                    benchmark.successfulProbes != null
+                val hasQuality = CountryBenchmarkRanking.isEligible(benchmark)
                 val summary = if (hasQuality) {
                     "${String.format(Locale.US,"%.1f",benchmark.downloadMbps)} Mbps · " +
                         "${String.format(Locale.US,"%.0f",benchmark.latencyMs)} ms\n" +
