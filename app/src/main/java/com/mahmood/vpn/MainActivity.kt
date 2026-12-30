@@ -19,6 +19,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.net.VpnService
+import android.provider.OpenableColumns
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -1433,6 +1434,7 @@ class MainActivity : Activity() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         }
         startActivityForResult(intent, pickConfig)
     }
@@ -1493,6 +1495,65 @@ class MainActivity : Activity() {
             }
         }
     }
+
+    private fun parseAndSaveConfigFiles(uris: List<Uri>) {
+        if (!allowProfileImport() || uris.isEmpty()) return
+        if (uris.size > 20) {
+            Toast.makeText(this, "يمكن استيراد 20 ملفاً كحد أقصى في الدفعة الواحدة", Toast.LENGTH_LONG).show()
+            return
+        }
+        configState.text = "جارٍ فحص ملفات الاتصال محلياً…"
+        configState.setTextColor(muted)
+        executor.execute {
+            try {
+                val entries = uris.mapIndexed { index, uri ->
+                    val parsed = parseConfig(uri)
+                    require(parsed.getPeers().isNotEmpty()) { "Invalid WireGuard profile" }
+                    val displayName = queryDisplayName(uri)
+                    val cleanName = displayName.substringBeforeLast('.', displayName)
+                        .replace("/", "_").replace("\\", "_").trim().take(40)
+                        .ifBlank { "اتصال " + (index + 1) }
+                    cleanName to parsed.toWgQuickString()
+                }
+                runOnUiThread {
+                    try {
+                        if (!allowProfileImport()) return@runOnUiThread
+                        val saved = ProfileVault.saveMany(this, entries)
+                        val selected = saved.first()
+                        activeProfileId = selected.id
+                        pendingConfig = Config.parse(ByteArrayInputStream(selected.configText.toByteArray(Charsets.UTF_8)))
+                        pendingImportName = null
+                        configState.text = saved.size.toString() + " ملفات محفوظة ومشفّرة"
+                        configState.setTextColor(cyan)
+                        handshakeState.text = "جاهز بعد اختيار الدولة"
+                        handshakeState.setTextColor(muted)
+                        refreshActions()
+                        refreshNetworkDiagnostics()
+                        Toast.makeText(this, "تم استيراد " + saved.size + " ملفات وحفظها مشفّرة", Toast.LENGTH_LONG).show()
+                    } catch (_: Exception) {
+                        pendingImportName = null
+                        Toast.makeText(this, "فشل حفظ الدفعة؛ لم تُعتمد أي ملفات جديدة", Toast.LENGTH_LONG).show()
+                    }
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    pendingImportName = null
+                    showImportFailure("تعذّر استيراد الدفعة: يوجد ملف غير صالح أو تجاوزت الملفات حدود التخزين. لم تُحفظ الدفعة.")
+                }
+            }
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0) return cursor.getString(index) ?: "اتصال"
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/') ?: "اتصال"
+    }
+
 
     private fun parseAndApplyQrText(qrText: String) {
         configState.text = "جارٍ تحليل رمز QR محلياً…"
@@ -1763,14 +1824,26 @@ class MainActivity : Activity() {
             if (requestCode == pickConfig) pendingImportName = null
             return
         }
-        val uri = data?.data ?: run {
-            if (requestCode == pickConfig) pendingImportName = null
+        if (requestCode == pickConfig) {
+            val uris = buildList {
+                data?.data?.let(::add)
+                val clip = data?.clipData
+                if (clip != null) {
+                    for (index in 0 until clip.itemCount) {
+                        val itemUri = clip.getItemAt(index).uri
+                        if (itemUri != null && !contains(itemUri)) add(itemUri)
+                    }
+                }
+            }
+            when (uris.size) {
+                0 -> pendingImportName = null
+                1 -> parseAndApplyConfigFile(uris.first())
+                else -> parseAndSaveConfigFiles(uris)
+            }
             return
         }
-        when (requestCode) {
-            pickConfig -> parseAndApplyConfigFile(uri)
-            pickQrImage -> parseAndApplyQrImage(uri)
-        }
+        val uri = data?.data ?: return
+        if (requestCode == pickQrImage) parseAndApplyQrImage(uri)
     }
 
     override fun onDestroy() {
