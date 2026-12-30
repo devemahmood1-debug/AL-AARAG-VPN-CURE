@@ -78,7 +78,7 @@ private class InvalidQrPayloadException : IOException()
  * Process-wide owner of GoBackend.
  * The backend service can outlive MainActivity, so it must not retain an Activity.
  */
-private object VpnRuntime {
+internal object VpnRuntime {
     @Volatile private var backendInstance: GoBackend? = null
     @Volatile private var appContext: Context? = null
     @Volatile var activeConfig: Config? = null
