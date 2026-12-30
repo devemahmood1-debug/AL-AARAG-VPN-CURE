@@ -45,6 +45,9 @@ jobs:
       - name: Validate speed-test Worker syntax
         run: node --check speedtest/worker.js
 
+      - name: Run JVM unit tests
+        run: gradle --no-daemon :app:testDebugUnitTest
+
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
 
