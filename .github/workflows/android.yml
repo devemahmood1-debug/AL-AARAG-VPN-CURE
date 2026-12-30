@@ -117,6 +117,21 @@ jobs:
           grep -Fq 'https://api.ipify.org' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'https://api6.ipify.org' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'private fun buildSecurityPage(): View' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun chooseSplitTunnelMode()' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'IncludedApplications' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'ExcludedApplications' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'registerDefaultNetworkCallback' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun chooseMtuPreset()' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'private fun confirmDnsLeakTest()' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'https://dnsleak.dev/api/new' app/src/main/java/com/mahmood/vpn/DnsLeakTester.kt
+          grep -Fq 'InetAddress.getAllByName(host)' app/src/main/java/com/mahmood/vpn/DnsLeakTester.kt
+          grep -Fq 'PBKDF2_ITERATIONS = 600_000' app/src/main/java/com/mahmood/vpn/EncryptedBackup.kt
+          grep -Fq 'AES/GCM/NoPadding' app/src/main/java/com/mahmood/vpn/EncryptedBackup.kt
+          grep -Fq 'fun replaceAll(context: Context' app/src/main/java/com/mahmood/vpn/ProfileVault.kt
+          grep -Fq 'WireGuardProfileEditor.update' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'android.intent.category.LAUNCHER' app/src/main/AndroidManifest.xml
+          grep -Fq 'EXPORT_BACKUP_REQUEST' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'RESTORE_BACKUP_REQUEST' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'MAX_WINDOW_BYTES' speedtest/worker.js
           echo "Verified: WireGuard engine, four-tab native UI, country states, measured recommendations, country notifications, encrypted profile vault, speed test, and MAHMOOD VPN 1.1.0."
 
