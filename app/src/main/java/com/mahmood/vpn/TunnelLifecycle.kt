@@ -84,16 +84,20 @@ internal class TunnelLifecycle {
             TunnelPhase.STARTING,
             TunnelPhase.RECONNECTING -> false
 
-            TunnelPhase.STOPPING -> true
-
+            TunnelPhase.STOPPING,
             TunnelPhase.IDLE -> true
 
-            TunnelPhase.CONNECTED,
-            TunnelPhase.DISCONNECTED,
-            TunnelPhase.FAILED -> {
+            TunnelPhase.CONNECTED -> {
                 recoveryPending = connectionDesired
                 recoveryAttempts = 0
                 phase = TunnelPhase.DISCONNECTED
+                true
+            }
+
+            TunnelPhase.DISCONNECTED,
+            TunnelPhase.FAILED -> {
+                // Repeated DOWN callbacks must not reset the bounded retry budget.
+                recoveryPending = connectionDesired && recoveryAttempts < MAX_RECOVERY_ATTEMPTS
                 true
             }
         }
@@ -124,6 +128,7 @@ internal class TunnelLifecycle {
             phase = TunnelPhase.CONNECTED
             connectionDesired = true
             recoveryPending = false
+            recoveryAttempts = 0
         } else if (wasRecoveryAttempt && recoveryAttempts < MAX_RECOVERY_ATTEMPTS) {
             // Keep the original user intent for a small, bounded retry window.
             phase = TunnelPhase.DISCONNECTED
@@ -142,6 +147,7 @@ internal class TunnelLifecycle {
             // A manual intent always cancels any pending automatic recovery.
             connectionDesired = false
             recoveryPending = false
+            recoveryAttempts = 0
             if (phase == TunnelPhase.DISCONNECTED || phase == TunnelPhase.FAILED) {
                 phase = TunnelPhase.IDLE
             }
