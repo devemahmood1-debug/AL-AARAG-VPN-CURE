@@ -68,3 +68,41 @@ internal object SplitTunnelRouting {
         }
     }
 }
+
+
+/**
+ * Pure quality-aware country ranking. Legacy entries and weak/invalid probe
+ * samples remain visible as historical measurements but cannot win a ranking.
+ */
+internal object CountryBenchmarkRanking {
+    private const val HTTP_PROBE_COUNT = 7
+
+    fun best(benchmarks: List<CountryBenchmark>): CountryBenchmark? {
+        val eligible = benchmarks.filter { value ->
+            value.countryCode.matches(Regex("[A-Z]{2}")) &&
+                value.latencyMs.isFinite() && value.latencyMs > 0.0 &&
+                value.downloadMbps.isFinite() && value.downloadMbps > 0.0 &&
+                value.uploadMbps.isFinite() && value.uploadMbps > 0.0 &&
+                value.jitterMs?.let { it.isFinite() && it >= 0.0 } == true &&
+                value.failedProbePercent?.let { it.isFinite() && it in 0.0..100.0 } == true &&
+                value.successfulProbes?.let { it in 5..HTTP_PROBE_COUNT } == true &&
+                isConsistentFailureRate(value)
+        }
+        if (eligible.map { it.countryCode }.distinct().size < 2) return null
+
+        return eligible.sortedWith(
+            compareBy<CountryBenchmark> { it.failedProbePercent ?: Double.POSITIVE_INFINITY }
+                .thenBy { it.jitterMs ?: Double.POSITIVE_INFINITY }
+                .thenBy { it.latencyMs }
+                .thenByDescending { it.downloadMbps }
+                .thenByDescending { it.uploadMbps }
+        ).firstOrNull()
+    }
+
+    private fun isConsistentFailureRate(value: CountryBenchmark): Boolean {
+        val successful = value.successfulProbes ?: return false
+        val failure = value.failedProbePercent ?: return false
+        val expected = (HTTP_PROBE_COUNT - successful) * 100.0 / HTTP_PROBE_COUNT
+        return kotlin.math.abs(failure - expected) < 0.001
+    }
+}
