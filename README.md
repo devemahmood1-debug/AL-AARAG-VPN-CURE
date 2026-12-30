@@ -2,7 +2,7 @@
 
 Native Android WireGuard client by AL-AARAG SYSTEMS.
 
-## Release 1.1.0 — security center, split tunneling, encrypted backup, and diagnostics
+## Release candidate 1.1.1 — guarded tunnel recovery, security center, and diagnostics
 
 - Refined Arabic RTL interface with a Midnight Titanium palette: graphite backgrounds, layered slate surfaces, titanium text, and restrained cyan accents.
 - Five native bottom-navigation tabs: Home, Countries, Profiles, Performance/Diagnostics, and Security, with custom vector icons and selected-state feedback.
@@ -14,6 +14,10 @@ Native Android WireGuard client by AL-AARAG SYSTEMS.
 - Dedicated connection control, local configuration import panel, peer handshake indicator, and explicit trust-boundary notice.
 - Custom monochrome shield icon for the persistent connection notification.
 - Native Kotlin Android application; minimum Android 8.0 (API 26).
+- Explicit process-local tunnel lifecycle state machine: IDLE, STARTING, CONNECTED, STOPPING, DISCONNECTED, RECONNECTING, and FAILED; stale backend callbacks cannot override a pending start/stop.
+- Automatic recovery is armed only after a previously established user-requested tunnel unexpectedly falls to DOWN. Opening the app or merely observing a network never creates a connection intent.
+- Recovery requires the setting to be enabled, the Activity to be in the foreground, and a validated non-VPN default network. Attempts use bounded backoff and stop after three failures; manual disconnect cancels recovery.
+- Multi-endpoint Proton country detection requires consistent evidence across every endpoint. Conflicting or partially identifiable endpoint sets return unknown rather than guessing.
 - Official WireGuard Android tunnel library and GoBackend / wireguard-go data plane.
 - Android VPN consent flow and the official backend's Android VpnService.
 - Local WireGuard .conf parsing with a strict 256 KiB input limit.
@@ -51,6 +55,24 @@ The app invokes the real WireGuard backend to create and stop an Android VPN tun
 - Speed tests send bounded measurement payloads to the dedicated Cloudflare Worker endpoint; tests are manual and do not run automatically. The endpoint caps individual transfers at 8 MiB and applies a best-effort per-IP rolling request/byte budget.
 - QR text and private keys are never sent to the QR scanner or written to app logs. Keep server configs, private keys, credentials, and signing keys out of this repository.
 - Camera access is requested only when the user explicitly starts the QR scanner. Gallery image selection uses Android's document picker.
+
+## Tunnel lifecycle and recovery
+
+The recovery controller is deliberately conservative and process-local. It does not claim to be a persistent background daemon and does not replace Android Always-on VPN / Lockdown.
+
+| State | Meaning |
+|---|---|
+| IDLE | No active connection intent |
+| STARTING | A user-requested start is in progress |
+| CONNECTED | GoBackend reported the tunnel UP |
+| STOPPING | A user-requested stop is in progress |
+| DISCONNECTED | An established tunnel is down |
+| RECONNECTING | One bounded recovery attempt is in progress |
+| FAILED | Start/recovery failed or the retry budget was exhausted |
+
+The retry budget is three attempts with increasing delays. A new user start resets the budget; a successful connection resets it; repeated DOWN callbacks do not. Recovery is attempted only while the Activity is resumed, the setting is enabled, a stored config is available, and Android reports a validated non-VPN default network.
+
+CI unit tests exercise transition races, single-flight recovery, manual-stop cancellation, stale operation generations, and bounded retries. Physical-device checks are still mandatory for Wi-Fi/mobile handoff, captive portals, Android background restrictions, and Lockdown behavior.
 
 ## Build and verification
 
