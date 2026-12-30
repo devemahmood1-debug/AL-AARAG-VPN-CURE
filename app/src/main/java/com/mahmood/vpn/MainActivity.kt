@@ -520,6 +520,9 @@ class MainActivity : Activity() {
                 setPadding(dp(4),dp(5),dp(4),dp(4))
                 isClickable = true
                 isFocusable = true
+                val rippleValue = android.util.TypedValue()
+                theme.resolveAttribute(android.R.attr.selectableItemBackground, rippleValue, true)
+                if (rippleValue.resourceId != 0) foreground = getDrawable(rippleValue.resourceId)
             }
             val icon = ImageView(this).apply {
                 setImageResource(iconRes)
@@ -563,7 +566,15 @@ class MainActivity : Activity() {
             entry.root.background = if (selected) {
                 rounded(0xFF17303B.toInt(),14,0xFF315D68.toInt())
             } else GradientDrawable().apply { setColor(Color.TRANSPARENT) }
+            entry.root.isSelected = selected
+            entry.root.contentDescription = if (selected) "${entry.label.text}، الشاشة الحالية" else entry.label.text
             entry.icon.setColorFilter(if (selected) cyan else muted)
+            entry.icon.animate().cancel()
+            entry.icon.animate()
+                .scaleX(if (selected) 1.10f else 1f)
+                .scaleY(if (selected) 1.10f else 1f)
+                .setDuration(150L)
+                .start()
             entry.label.setTextColor(if (selected) cyan else muted)
             entry.label.typeface = Typeface.create("sans-serif",
                 if (selected) Typeface.BOLD else Typeface.NORMAL)
