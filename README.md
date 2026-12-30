@@ -16,6 +16,7 @@ Native Android WireGuard client by AL-AARAG SYSTEMS.
 - Integrated QR camera scanner for WireGuard text configurations; QR payloads are parsed on-device and never uploaded.
 - Import a QR image from the gallery with bounded image bytes, pixel count, and decode dimensions.
 - QR payloads must contain a valid WireGuard [Interface] section and at least one [Peer]; unrelated QR formats are rejected.
+- In-app informational catalog of Proton VPN Free's ten distinct locations: Netherlands, Japan, Romania, Poland, Norway, Switzerland, Singapore, Mexico, Canada, and the United States. The catalog is not a server selector; Proton controls Free server assignment, and a valid user-generated WireGuard profile is still required.
 - One-time Arabic welcome screen, shown on first launch and dismissed through an explicit Start action.
 - Encrypted local WireGuard profile persistence using AES-256-GCM and a non-exportable Android Keystore key; retained across disconnects and app restarts.
 - Live RX/TX throughput derived from WireGuard GoBackend peer counters, separate from active speed-test results.
