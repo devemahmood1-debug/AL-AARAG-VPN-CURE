@@ -2857,7 +2857,26 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun isCurrentAppExcludedFromVpn(): Boolean {
+        val profile = runCatching { activeStoredProfile() }.getOrNull() ?: return false
+        val included = interfaceOptionValues(profile.configText, "IncludedApplications")
+        val excluded = interfaceOptionValues(profile.configText, "ExcludedApplications")
+        return (included.isNotEmpty() && packageName !in included) || packageName in excluded
+    }
+
     private fun compareExitIp() {
+        if (VpnRuntime.isUp && isCurrentAppExcludedFromVpn()) {
+            ipCheckStatus?.text = "وضع Include يستثني تطبيق MAHMOOD VPN نفسه من قائمة التطبيقات الممرّرة. افتح فحص IP في متصفح موجود ضمن القائمة."
+            try {
+                startActivity(Intent.createChooser(
+                    Intent(Intent.ACTION_VIEW, Uri.parse("https://api.ipify.org")),
+                    "اختيار متصفح يمر عبر VPN"
+                ))
+            } catch (_: Exception) {
+                Toast.makeText(this, "تعذّر فتح فحص IP في المتصفح.", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
         if (!VpnRuntime.isUp) {
             ipCheckStatus?.text = "اتصل عبر VPN أولاً ثم نفّذ المقارنة."
             return
