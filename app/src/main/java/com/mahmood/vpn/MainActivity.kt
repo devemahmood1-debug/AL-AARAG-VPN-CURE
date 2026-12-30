@@ -17,6 +17,8 @@ import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.net.VpnService
 import android.provider.OpenableColumns
@@ -30,6 +32,7 @@ import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.animation.ValueAnimator
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -63,6 +66,10 @@ private const val NOTIFICATION_PERMISSION_REQUEST = 4104
 private const val CAMERA_PERMISSION_REQUEST = 4105
 private const val WELCOME_PREFERENCES = "mahmood_vpn_preferences"
 private const val WELCOME_SEEN_KEY = "welcome_screen_seen"
+private const val TAB_HOME = 0
+private const val TAB_COUNTRIES = 1
+private const val TAB_PROFILES = 2
+private const val TAB_DIAGNOSTICS = 3
 
 private class ConfigTooLargeException : IOException()
 private class InvalidQrPayloadException : IOException()
@@ -75,6 +82,8 @@ private object VpnRuntime {
     @Volatile private var backendInstance: GoBackend? = null
     @Volatile private var appContext: Context? = null
     @Volatile var activeConfig: Config? = null
+    @Volatile var activeProfileName: String? = null
+    @Volatile var activeCountryName: String? = null
     @Volatile var isUp: Boolean = false
     @Volatile var stateListener: ((Tunnel.State) -> Unit)? = null
 
@@ -97,6 +106,7 @@ private object VpnRuntime {
                 }
             } else {
                 activeConfig = null
+                activeCountryName = null
                 appContext?.let { context ->
                     context.stopService(Intent(context, VpnNotificationService::class.java))
                 }
@@ -126,6 +136,20 @@ class MainActivity : Activity() {
     private val executor = Executors.newSingleThreadExecutor()
     private val speedTestExecutor = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var tabContentHost: FrameLayout
+    private val tabViews = mutableMapOf<Int, View>()
+    private val bottomNavEntries = mutableListOf<BottomNavEntry>()
+    private var currentTab = TAB_HOME
+    private lateinit var homeProfileNameText: TextView
+    private lateinit var homeProfileStatusText: TextView
+
+    private data class BottomNavEntry(
+        val tab: Int,
+        val root: LinearLayout,
+        val icon: ImageView,
+        val label: TextView
+    )
 
     private lateinit var tunnelState: TextView
     private lateinit var configState: TextView
@@ -296,6 +320,37 @@ class MainActivity : Activity() {
     }
 
     private fun buildScreen() {
+        window.statusBarColor = backgroundColor
+        window.navigationBarColor = backgroundColor
+        window.decorView.systemUiVisibility = 0
+
+        val shell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setBackgroundColor(backgroundColor)
+        }
+        tabContentHost = FrameLayout(this)
+        shell.addView(tabContentHost, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+        shell.addView(buildBottomNavigation(), matchWrap())
+        setContentView(shell)
+
+        // Build every tab once so live status controls are initialized even while hidden.
+        tabViews.clear()
+        tabViews[TAB_HOME] = buildHomePage()
+        tabViews[TAB_COUNTRIES] = buildLocationsPage()
+        tabViews[TAB_PROFILES] = buildProfilesPage()
+        tabViews[TAB_DIAGNOSTICS] = buildDiagnosticsPage()
+
+        showTab(TAB_HOME)
+        restoreSavedConfiguration()
+        updateHomeProfileSummary()
+        refreshNetworkDiagnostics()
+        applyTunnelState(if (VpnRuntime.isUp) Tunnel.State.UP else Tunnel.State.DOWN)
+    }
+
+    private fun createPage(): Pair<ScrollView, LinearLayout> {
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
@@ -316,57 +371,209 @@ class MainActivity : Activity() {
             view.setPadding(0, systemBarInsets.first, 0, systemBarInsets.second)
             insets
         }
-
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
-            setPadding(dp(20), dp(17), dp(20), dp(34))
+            setPadding(dp(18), dp(18), dp(18), dp(28))
         }
         scroll.addView(page)
+        return scroll to page
+    }
 
+    private fun buildHomePage(): View {
+        val (scroll,page) = createPage()
         page.addView(buildHeader(), matchWrap())
         page.addView(makeText("شبكتك. تحت سيطرتك.", 25, silver, true).apply {
             setPadding(0, dp(18), 0, dp(4))
         }, matchWrap())
-        page.addView(makeText("إدارة بسيطة لاتصال WireGuard.", 11, muted, false), matchWrap())
-
-        page.addView(buildConnectionCard(), matchWrap().apply { topMargin = dp(17) })
+        page.addView(makeText("اتصال واضح. تحكّم كامل.", 11, muted, false), matchWrap())
+        page.addView(buildConnectionCard(), matchWrap().apply { topMargin = dp(18) })
 
         primaryAction = buildPrimaryAction()
         primaryActionTitle = primaryAction.getChildAt(0) as TextView
         primaryAction.setOnClickListener {
             if (isUp) disconnectTunnel() else requestConnect()
         }
-        page.addView(primaryAction, matchWrap().apply { topMargin = dp(10) })
+        page.addView(primaryAction, matchWrap().apply { topMargin = dp(11) })
+        page.addView(buildHomeProfileSummary(), matchWrap().apply { topMargin = dp(14) })
+        return scroll
+    }
 
-        page.addView(buildSpeedDashboard(), matchWrap().apply { topMargin = dp(16) })
+    private fun buildHomeProfileSummary(): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(0xFF102331.toInt(), 17, 0xFF2C5662.toInt())
+            setPadding(dp(15), dp(13), dp(15), dp(13))
+            addView(makeText("الدولة / الملف النشط", 10, muted, true))
+        }
+        homeProfileNameText = makeText("جارٍ تحميل الملف…", 16, silver, true).apply {
+            setPadding(0, dp(6), 0, 0)
+        }
+        homeProfileStatusText = makeText("حالة الاتصال", 9, muted, false).apply {
+            setPadding(0, dp(4), 0, 0)
+        }
+        card.addView(homeProfileNameText, matchWrap())
+        card.addView(homeProfileStatusText, matchWrap())
+        card.isClickable = true
+        card.isFocusable = true
+        card.setOnClickListener { showTab(TAB_COUNTRIES,true) }
+        return card
+    }
 
-        page.addView(makeSectionTitle("اختر موقع الاتصال", "PROTON FREE"),
-            matchWrap().apply { topMargin = dp(22) })
-        page.addView(buildProtonFreeLocationsCard(),
-            matchWrap().apply { topMargin = dp(10) })
+    private fun updateHomeProfileSummary() {
+        if (!::homeProfileNameText.isInitialized || !::homeProfileStatusText.isInitialized) return
+        val location = activeProtonLocation()
+        val name = activeProfileName()
+        homeProfileNameText.text = when {
+            location != null -> "${location.flag}  ${location.arabicName}"
+            name != null -> name
+            else -> "لا يوجد ملف اتصال محفوظ"
+        }
+        val connected = VpnRuntime.isUp
+        homeProfileStatusText.text = when {
+            connected && location != null -> "متصل عبر ملف ${location.arabicName}"
+            connected -> "نفق WireGuard نشط"
+            name != null -> "ملف محدد · غير متصل"
+            else -> "اختر دولة لإضافة إعداد الاتصال"
+        }
+        homeProfileStatusText.setTextColor(if (connected) 0xFF79D8B5.toInt() else muted)
+    }
 
-        page.addView(makeSectionTitle("ملفات الاتصال", "ENCRYPTED PROFILES"),
-            matchWrap().apply { topMargin = dp(22) })
-        page.addView(buildConfigCard(), matchWrap().apply { topMargin = dp(10) })
-        page.addView(buildSavedProfilesAction(), matchWrap().apply { topMargin = dp(8) })
-        page.addView(buildQrActions(), matchWrap().apply { topMargin = dp(8) })
+    private fun buildLocationsPage(): View {
+        val (scroll,page) = createPage()
+        page.addView(buildPageHeading("الدول", "اختر دولة تملك ملف اتصالها."), matchWrap())
+        page.addView(buildRecommendationCard(), matchWrap().apply { topMargin = dp(14) })
+        page.addView(buildCountryGrid(), matchWrap().apply { topMargin = dp(15) })
+        page.addView(makeText(
+            "✓ تعني أن ملفاً محفوظاً لهذه الدولة. تظليل الدولة المتصلة يعتمد على اسم الملف المختار، وليس إثباتاً جغرافياً لموقع IP.",
+            9, muted, false
+        ).apply { setPadding(dp(3), dp(13), dp(3), 0) }, matchWrap())
+        return scroll
+    }
 
-        page.addView(makeSectionTitle("تفاصيل الشبكة", "DIAGNOSTICS"),
-            matchWrap().apply { topMargin = dp(22) })
-        page.addView(buildNetworkDiagnostics(), matchWrap().apply { topMargin = dp(10) })
-        page.addView(buildTrustNotice(), matchWrap().apply { topMargin = dp(15) })
+    private fun buildProfilesPage(): View {
+        val (scroll,page) = createPage()
+        page.addView(buildPageHeading("ملفات الاتصال", "مفاتيحك محفوظة محلياً بتشفير."), matchWrap())
+        page.addView(buildConfigCard(), matchWrap().apply { topMargin = dp(17) })
+        page.addView(buildSavedProfilesAction(), matchWrap().apply { topMargin = dp(10) })
+        page.addView(buildQrActions(), matchWrap().apply { topMargin = dp(10) })
+        page.addView(makeText(
+            "يمكنك استيراد ملف واحد أو عدة ملفات دفعة واحدة. تُحفظ الإعدادات داخل مخزن AES-GCM المحمي بمفتاح Android Keystore.",
+            10, muted, false
+        ).apply { setPadding(dp(4), dp(13), dp(4), 0) }, matchWrap())
+        return scroll
+    }
 
-        page.addView(makeText("AL-AARAG SYSTEMS   •   MAHMOOD VPN   •   1.0.0", 9, 0xFF64788E.toInt(), true).apply {
+    private fun buildDiagnosticsPage(): View {
+        val (scroll,page) = createPage()
+        page.addView(buildPageHeading("الأداء والتشخيص", "قياسات من اتصالك الفعلي."), matchWrap())
+        page.addView(buildSpeedDashboard(), matchWrap().apply { topMargin = dp(17) })
+        page.addView(makeSectionTitle("حالة الشبكة", "NETWORK HEALTH"),
+            matchWrap().apply { topMargin = dp(20) })
+        page.addView(buildNetworkDiagnostics(), matchWrap().apply { topMargin = dp(9) })
+        page.addView(buildTrustNotice(), matchWrap().apply { topMargin = dp(14) })
+        return scroll
+    }
+
+    private fun buildPageHeading(title: String, subtitle: String): View {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(makeText(title, 24, silver, true))
+            addView(makeText(subtitle, 11, muted, false).apply {
+                setPadding(0, dp(5), 0, 0)
+            })
+        }
+    }
+
+    private fun buildBottomNavigation(): View {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(0xFF0B1722.toInt())
+                setStroke(dp(1),0xFF263B49.toInt())
+                cornerRadii = floatArrayOf(dp(18).toFloat(),dp(18).toFloat(),dp(18).toFloat(),dp(18).toFloat(),0f,0f,0f,0f)
+            }
+            setPadding(dp(6),dp(1),dp(6),dp(5))
+        }
+        container.addView(View(this).apply {
+            setBackgroundColor(0xFF263B49.toInt())
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,dp(1)))
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
             gravity = Gravity.CENTER
-            letterSpacing = .1f
-            setPadding(0, dp(25), 0, 0)
-        }, matchWrap())
+            setPadding(0,dp(5),0,0)
+        }
+        bottomNavEntries.clear()
+        val tabs = listOf(
+            Triple(TAB_HOME,"الرئيسية",R.drawable.ic_nav_home),
+            Triple(TAB_COUNTRIES,"الدول",R.drawable.ic_nav_globe),
+            Triple(TAB_PROFILES,"ملفاتي",R.drawable.ic_nav_profiles),
+            Triple(TAB_DIAGNOSTICS,"الأداء",R.drawable.ic_nav_activity)
+        )
+        tabs.forEach { (tab,labelText,iconRes) ->
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                minimumHeight = dp(57)
+                setPadding(dp(4),dp(5),dp(4),dp(4))
+                isClickable = true
+                isFocusable = true
+            }
+            val icon = ImageView(this).apply {
+                setImageResource(iconRes)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setColorFilter(muted)
+                contentDescription = labelText
+            }
+            item.addView(icon,LinearLayout.LayoutParams(dp(23),dp(23)))
+            val label = makeText(labelText,9,muted,false).apply {
+                gravity = Gravity.CENTER
+                setPadding(0,dp(3),0,0)
+            }
+            item.addView(label,matchWrap())
+            item.setOnClickListener { showTab(tab,tab == TAB_COUNTRIES) }
+            bottomNavEntries.add(BottomNavEntry(tab,item,icon,label))
+            row.addView(item,LinearLayout.LayoutParams(0,dp(60),1f))
+        }
+        container.addView(row,matchWrap())
+        return container
+    }
 
-        setContentView(scroll)
-        restoreSavedConfiguration()
-        refreshNetworkDiagnostics()
-        applyTunnelState(if (VpnRuntime.isUp) Tunnel.State.UP else Tunnel.State.DOWN)
+    private fun showTab(tab: Int, refresh: Boolean = false) {
+        if (!::tabContentHost.isInitialized) return
+        if (refresh || !tabViews.containsKey(tab)) {
+            tabViews[tab] = when (tab) {
+                TAB_COUNTRIES -> buildLocationsPage()
+                TAB_PROFILES -> buildProfilesPage()
+                TAB_DIAGNOSTICS -> buildDiagnosticsPage()
+                else -> buildHomePage()
+            }
+        }
+        val page = tabViews[tab] ?: return
+        tabContentHost.removeAllViews()
+        tabContentHost.addView(page,FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        currentTab = tab
+        bottomNavEntries.forEach { entry ->
+            val selected = entry.tab == tab
+            entry.root.background = if (selected) {
+                rounded(0xFF17303B.toInt(),14,0xFF315D68.toInt())
+            } else GradientDrawable().apply { setColor(Color.TRANSPARENT) }
+            entry.icon.setColorFilter(if (selected) cyan else muted)
+            entry.label.setTextColor(if (selected) cyan else muted)
+            entry.label.typeface = Typeface.create("sans-serif",
+                if (selected) Typeface.BOLD else Typeface.NORMAL)
+        }
+    }
+
+    private fun refreshCountryTabIfVisible() {
+        if (::tabContentHost.isInitialized && currentTab == TAB_COUNTRIES) {
+            showTab(TAB_COUNTRIES,true)
+        }
     }
 
     private fun makeSectionTitle(title: String, eyebrow: String): View {
@@ -464,7 +671,7 @@ class MainActivity : Activity() {
         card.addView(resultRow, matchWrap())
 
         speedTestStatus = makeText(
-            "الاختبار يقيس المسار الحالي؛ قد يمر خارج النفق عند استخدام توجيه جزئي.",
+            "تُحفظ نتيجة التوصية فقط عند اتصال VPN وتوجيه IPv4 كاملاً.",
             9, muted, false
         ).apply { setPadding(0, dp(10), 0, dp(8)) }
         card.addView(speedTestStatus, matchWrap())
@@ -600,7 +807,7 @@ class MainActivity : Activity() {
                     measuredPingState.text = String.format(Locale.US, "%.0f ms", result.latencyMs)
                     measuredDownloadState.text = String.format(Locale.US, "%.1f Mbps", result.downloadMbps)
                     measuredUploadState.text = String.format(Locale.US, "%.1f Mbps", result.uploadMbps)
-                    speedTestStatus.text = if (isUp) "اكتمل الاختبار أثناء اتصال VPN" else "اكتمل الاختبار دون VPN"
+                    speedTestStatus.text = if (isUp) saveBenchmarkIfEligible(result) else "اكتمل الاختبار دون VPN؛ لم يُستخدم لترشيح الدول."
                     isSpeedTestRunning = false
                     speedTestButton.isEnabled = true
                     speedTestButton.alpha = 1f
@@ -881,8 +1088,10 @@ class MainActivity : Activity() {
             configState.setTextColor(cyan)
             handshakeState.text = "جاهز بعد الاتصال"
             handshakeState.setTextColor(muted)
+            updateVpnRuntimeProfileIdentity()
             refreshActions()
             refreshNetworkDiagnostics()
+            refreshCountryTabIfVisible()
         } catch (_: Exception) {
             Toast.makeText(this, "تعذّر فتح الملف المحدد؛ بقيت الملفات الأخرى محفوظة", Toast.LENGTH_LONG).show()
         }
@@ -997,6 +1206,287 @@ class MainActivity : Activity() {
      * A country selects only a locally saved profile whose user-assigned name matches it.
      * No server is fabricated and the label is not treated as proof of the exit location.
      */
+    private fun currentNetworkType(): String {
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val active = manager.activeNetwork
+        val activeCapabilities = active?.let(manager::getNetworkCapabilities)
+        val capabilities = if (activeCapabilities != null &&
+            !activeCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+            activeCapabilities
+        } else {
+            manager.allNetworks.mapNotNull { manager.getNetworkCapabilities(it) }
+                .filter {
+                    !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                        it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                }
+                .sortedBy {
+                    when {
+                        it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 0
+                        it.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> 1
+                        it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> 2
+                        else -> 3
+                    }
+                }.firstOrNull()
+        } ?: activeCapabilities
+        return when {
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "wifi"
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "mobile"
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true -> "ethernet"
+            else -> "other"
+        }
+    }
+
+    private fun networkTypeLabel(networkType: String): String = when (networkType) {
+        "wifi" -> "Wi‑Fi"
+        "mobile" -> "بيانات الهاتف"
+        "ethernet" -> "Ethernet"
+        else -> "الشبكة الحالية"
+    }
+
+    private fun activeProfile(): ProfileVault.Profile? {
+        val profiles = runCatching { ProfileVault.list(this) }.getOrNull() ?: return null
+        val id = activeProfileId ?: runCatching { ProfileVault.activeId(this) }.getOrNull()
+        return profiles.firstOrNull { it.id == id }
+    }
+
+    private fun activeProfileName(): String? = activeProfile()?.name
+
+    private fun activeProtonLocation(): ProtonLocation? {
+        val profile = activeProfile() ?: return null
+        return protonFreeLocations.firstOrNull { location ->
+            profilesForLocation(location,listOf(profile)).isNotEmpty()
+        }
+    }
+
+    private fun updateVpnRuntimeProfileIdentity() {
+        val profile = activeProfile()
+        val location = activeProtonLocation()
+        VpnRuntime.activeProfileName = profile?.name
+        VpnRuntime.activeCountryName = location?.arabicName
+        updateHomeProfileSummary()
+    }
+
+    private fun saveBenchmarkIfEligible(result: SpeedTestResult): String {
+        if (!VpnRuntime.isUp || !isUp) {
+            return "لم تُستخدم النتيجة لترشيح الدول؛ الاختبار لم يجرِ عبر نفق نشط."
+        }
+        val config = VpnRuntime.activeConfig
+            ?: return "لم تُحفظ النتيجة؛ تعذّر تحديد إعداد النفق النشط."
+        val fullIpv4 = config.getPeers().flatMap { it.getAllowedIps() }
+            .any { it.toString() == "0.0.0.0/0" }
+        if (!fullIpv4) {
+            return "لم تُحفظ النتيجة؛ إعدادك لا يوجّه كل حركة IPv4 عبر VPN."
+        }
+        val location = activeProtonLocation()
+            ?: return "لم تُحفظ النتيجة؛ الملف النشط غير مصنّف ضمن دول Proton."
+        val networkType = currentNetworkType()
+        return try {
+            CountryBenchmarkStore.save(this,CountryBenchmark(
+                countryCode = location.countryCode,
+                countryName = location.arabicName,
+                latencyMs = result.latencyMs,
+                downloadMbps = result.downloadMbps,
+                uploadMbps = result.uploadMbps,
+                measuredAtMs = System.currentTimeMillis(),
+                networkType = networkType
+            ))
+            val count = CountryBenchmarkStore.recent(this,networkType).size
+            if (count >= 2) {
+                "تم تحديث ترشيح الدول بنتيجة ${location.arabicName} على ${networkTypeLabel(networkType)}."
+            } else {
+                "حُفظ قياس ${location.arabicName}. اختبر دولة أخرى لتكوين ترشيح فعلي."
+            }
+        } catch (_: Exception) {
+            "اكتمل الاختبار، لكن تعذّر حفظ القياس للتوصية."
+        }
+    }
+
+    private fun buildRecommendationCard(): View {
+        val networkType = currentNetworkType()
+        val recent = CountryBenchmarkStore.recent(this,networkType)
+        val best = CountryBenchmarkStore.best(this,networkType)
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xFF173641.toInt(),0xFF102530.toInt())
+            ).apply {
+                cornerRadius = dp(19).toFloat()
+                setStroke(dp(1),0xFF39717A.toInt())
+            }
+            setPadding(dp(15),dp(14),dp(15),dp(14))
+        }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION.RTL
+        }
+        head.addView(makeText("ترشيح مبني على قياسك",13,silver,true),
+            LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f))
+        head.addView(makeText("LIVE DATA",8,cyan,true).apply {
+            letterSpacing = .08f
+            background = rounded(0xFF153C45.toInt(),20,0xFF39717A.toInt())
+            setPadding(dp(8),dp(5),dp(8),dp(5))
+        })
+        card.addView(head,matchWrap())
+        if (best != null) {
+            val location = protonFreeLocations.firstOrNull { it.countryCode == best.countryCode }
+            card.addView(makeText(
+                "${location?.flag ?: "🌐"}  ${best.countryName}",20,silver,true
+            ).apply { setPadding(0,dp(9),0,dp(3)) },matchWrap())
+            card.addView(makeText(
+                "تنزيل ${String.format(Locale.US,"%.1f",best.downloadMbps)} Mbps  ·  ${String.format(Locale.US,"%.0f",best.latencyMs)} ms",
+                10,0xFFB8D7D9.toInt(),true
+            ),matchWrap())
+            card.addView(makeText(
+                "أفضل قياس من ${recent.size} دول على ${networkTypeLabel(networkType)}. الترتيب حسب التنزيل ثم زمن الاستجابة.",
+                9,muted,false
+            ).apply { setPadding(0,dp(5),0,0) },matchWrap())
+            val choose = TextView(this).apply {
+                text = "عرض الدولة الموصى بها"
+                textSize = 10f
+                typeface = Typeface.create("sans-serif",Typeface.BOLD)
+                setTextColor(cyan)
+                gravity = Gravity.CENTER
+                minimumHeight = dp(38)
+                background = rounded(0xFF102B35.toInt(),11,0xFF39717A.toInt())
+                setOnClickListener {
+                    if (location != null) chooseProtonLocation(location)
+                }
+            }
+            card.addView(choose,matchWrap().apply { topMargin = dp(9) })
+        } else {
+            card.addView(makeText("لا يوجد ترشيح موثوق بعد",15,silver,true)
+                .apply { setPadding(0,dp(10),0,dp(3)) },matchWrap())
+            val missing = (2 - recent.map { it.countryCode }.distinct().size).coerceAtLeast(1)
+            card.addView(makeText(
+                "اختبر ${missing} دولة أخرى على ${networkTypeLabel(networkType)}. نحفظ القياس بعد اتصال فعلي مع توجيه IPv4 كاملاً عبر النفق. صلاحية القياس 7 أيام.",
+                9,muted,false
+            ),matchWrap())
+        }
+        return card
+    }
+
+    private fun buildCountryGrid(): View {
+        val profiles = runCatching { ProfileVault.list(this) }.getOrNull().orEmpty()
+        val selectedId = activeProfileId ?: runCatching { ProfileVault.activeId(this) }.getOrNull()
+        val activeLocation = activeProtonLocation()
+        val recommendation = CountryBenchmarkStore.best(this,currentNetworkType())
+        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        protonFreeLocations.chunked(2).forEach { pair ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutDirection = View.LAYOUT_DIRECTION_RTL
+            }
+            pair.forEachIndexed { index,location ->
+                val matching = profilesForLocation(location,profiles)
+                val ready = matching.isNotEmpty()
+                val selected = matching.any { it.id == selectedId }
+                val connected = VpnRuntime.isUp &&
+                    activeLocation?.countryCode == location.countryCode
+                val benchmark = CountryBenchmarkStore.forCountry(
+                    this@MainActivity,location.countryCode,currentNetworkType()
+                )
+                val recommended = recommendation?.countryCode == location.countryCode
+                row.addView(
+                    buildCountryTile(location,matching.size,ready,selected,connected,recommended,benchmark),
+                    LinearLayout.LayoutParams(0,dp(122),1f)
+                )
+                if (index == 0) row.addView(View(this),LinearLayout.LayoutParams(dp(8),1))
+            }
+            if (pair.size == 1) row.addView(View(this),LinearLayout.LayoutParams(0,1,1f))
+            column.addView(row,matchWrap().apply { topMargin = dp(8) })
+        }
+        return column
+    }
+
+    private fun buildCountryTile(
+        location: ProtonLocation,
+        profileCount: Int,
+        ready: Boolean,
+        selected: Boolean,
+        connected: Boolean,
+        recommended: Boolean,
+        benchmark: CountryBenchmark?
+    ): View {
+        val border = when {
+            connected -> 0xFF65D7B3.toInt()
+            recommended -> 0xFF79C8D5.toInt()
+            selected -> 0xFF4E8793.toInt()
+            ready -> 0xFF365966.toInt()
+            else -> 0xFF273C4C.toInt()
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(
+                    if (connected) 0xFF173B39.toInt()
+                    else if (ready) 0xFF142A35.toInt()
+                    else 0xFF101E2A.toInt(),
+                    0xFF0C1823.toInt()
+                )
+            ).apply {
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(if (connected) 2 else 1),border)
+            }
+            setPadding(dp(10),dp(9),dp(10),dp(8))
+            isClickable = true
+            isFocusable = true
+
+            val top = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutDirection = View.LAYOUT_DIRECTION_RTL
+            }
+            addView(top,matchWrap())
+            top.addView(makeText(location.flag,20,silver,true),
+                LinearLayout.LayoutParams(dp(28),dp(28)))
+            val title = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(6),0,0,0)
+                addView(makeText(location.arabicName,11,silver,true))
+                addView(makeText(location.countryCode,8,muted,true).apply {
+                    letterSpacing = .12f
+                    setPadding(0,dp(2),0,0)
+                })
+            }
+            top.addView(title,LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f))
+            top.addView(makeText(if (ready) "✓" else "＋",15,
+                if (ready) 0xFF79D8B5.toInt() else muted,true).apply {
+                gravity = Gravity.CENTER
+                background = rounded(
+                    if (ready) 0xFF173A35.toInt() else 0xFF182A36.toInt(),
+                    20,
+                    if (ready) 0xFF397B68.toInt() else 0xFF304758.toInt()
+                )
+                setPadding(dp(7),dp(3),dp(7),dp(3))
+                contentDescription = if (ready) "ملف محفوظ" else "إضافة ملف"
+            },LinearLayout.LayoutParams(dp(29),dp(29)))
+
+            val status = when {
+                connected -> "متصل الآن"
+                selected -> "الملف محدد"
+                ready -> if (profileCount == 1) "ملف جاهز" else "${profileCount} ملفات"
+                else -> "إضافة مفتاح"
+            }
+            addView(makeText(status,9,
+                if (connected) 0xFF79D8B5.toInt() else if (ready) cyan else muted,true
+            ).apply { setPadding(0,dp(7),0,0) },matchWrap())
+            if (recommended) {
+                addView(makeText("★ موصى بها",8,0xFFE7C98E.toInt(),true)
+                    .apply { setPadding(0,dp(3),0,0) },matchWrap())
+            } else if (benchmark != null) {
+                addView(makeText(
+                    "${String.format(Locale.US,"%.1f",benchmark.downloadMbps)} Mbps · ${String.format(Locale.US,"%.0f",benchmark.latencyMs)} ms",
+                    8,muted,false
+                ).apply { setPadding(0,dp(3),0,0) },matchWrap())
+            }
+            contentDescription = "${location.arabicName}, ${if (ready) "ملف محفوظ" else "لا يوجد ملف"}${if (connected) ", متصل الآن" else ""}"
+            setOnClickListener { chooseProtonLocation(location) }
+        }
+    }
+
     private fun buildProtonFreeLocationsCard(): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1165,6 +1655,8 @@ class MainActivity : Activity() {
         }
         if (::routeDiagnosticsState.isInitialized) refreshNetworkDiagnostics()
         refreshActions()
+        updateHomeProfileSummary()
+        refreshCountryTabIfVisible()
     }
 
     private fun refreshActions() {
@@ -1256,6 +1748,7 @@ class MainActivity : Activity() {
             return
         }
 
+        updateVpnRuntimeProfileIdentity()
         isStarting = true
         tunnelState.text = "جارٍ الاتصال…"
         tunnelState.setTextColor(cyan)
@@ -1279,6 +1772,14 @@ class MainActivity : Activity() {
                     handshakeState.text = "جارٍ الرصد"
                     refreshActions()
                     scheduleHandshakeCheck()
+                    updateHomeProfileSummary()
+                    val connectedCountry = VpnRuntime.activeCountryName
+                    Toast.makeText(
+                        this,
+                        if (connectedCountry != null) "تم الاتصال عبر ملف $connectedCountry" else "تم اتصال WireGuard",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    refreshCountryTabIfVisible()
                 }
             } catch (_: Exception) {
                 VpnRuntime.activeConfig = null
@@ -1577,6 +2078,7 @@ class MainActivity : Activity() {
             ProfileVault.setActive(this, persisted.id)
             activeProfileId = persisted.id
             pendingConfig = verified
+            updateVpnRuntimeProfileIdentity()
             pendingCountryQrLocation = null
             configState.text = "${location.englishName} • محفوظ ومشفّر"
             configState.setTextColor(cyan)
@@ -1584,6 +2086,7 @@ class MainActivity : Activity() {
             handshakeState.setTextColor(muted)
             refreshActions()
             refreshNetworkDiagnostics()
+            refreshCountryTabIfVisible()
             Toast.makeText(
                 this,
                 "تم حفظ إعداد ${location.arabicName} مشفّراً. اضغط اتصال للبدء.",
@@ -1806,6 +2309,7 @@ class MainActivity : Activity() {
                     activeProfileId = saved.id
                     pendingImportName = null
                     pendingConfig = parsed
+                    updateVpnRuntimeProfileIdentity()
                     // Remove the old single-profile copy only after the new encrypted
                     // record has been written and successfully decrypted.
                     runCatching { ConfigVault.clear(this, deleteKey = true) }
@@ -1815,6 +2319,7 @@ class MainActivity : Activity() {
                     handshakeState.setTextColor(muted)
                     refreshActions()
                     refreshNetworkDiagnostics()
+                    refreshCountryTabIfVisible()
                     Toast.makeText(this, status + " • تم حفظ الملف بأمان", Toast.LENGTH_LONG).show()
                 } catch (_: Exception) {
                     pendingImportName = null
@@ -1844,6 +2349,7 @@ class MainActivity : Activity() {
             val selected = profiles.firstOrNull { it.id == preferredId } ?: profiles.first()
             ProfileVault.setActive(this, selected.id)
             activeProfileId = selected.id
+            updateVpnRuntimeProfileIdentity()
             val parsed = Config.parse(ByteArrayInputStream(selected.configText.toByteArray(Charsets.UTF_8)))
             require(parsed.getPeers().isNotEmpty())
             pendingConfig = parsed
@@ -1851,6 +2357,8 @@ class MainActivity : Activity() {
             configState.setTextColor(cyan)
             handshakeState.text = "جاهز بعد الاتصال"
             refreshActions()
+            updateHomeProfileSummary()
+            refreshCountryTabIfVisible()
         } catch (_: Exception) {
             // Fail closed: never erase encrypted data or its Keystore key on read errors.
             pendingConfig = null
