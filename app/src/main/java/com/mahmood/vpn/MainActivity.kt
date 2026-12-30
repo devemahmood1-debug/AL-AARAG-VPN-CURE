@@ -311,6 +311,15 @@ class MainActivity : Activity() {
         page.animate().alpha(1f).translationY(0f).setDuration(520L).start()
     }
 
+    @Deprecated("Deprecated in Android API 33; retained for consistent back navigation")
+    override fun onBackPressed() {
+        if (::tabContentHost.isInitialized && currentTab != TAB_HOME) {
+            showTab(TAB_HOME)
+            return
+        }
+        super.onBackPressed()
+    }
+
     override fun onPause() {
         if (VpnRuntime.stateListener === tunnelStateListener) {
             VpnRuntime.stateListener = null
@@ -537,7 +546,10 @@ class MainActivity : Activity() {
                 setPadding(0,dp(3),0,0)
             }
             item.addView(label,matchWrap())
-            item.setOnClickListener { showTab(tab,tab == TAB_COUNTRIES) }
+            item.setOnClickListener {
+                it.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                showTab(tab,tab == TAB_COUNTRIES)
+            }
             bottomNavEntries.add(BottomNavEntry(tab,item,icon,label))
             row.addView(item,LinearLayout.LayoutParams(0,dp(60),1f))
         }
