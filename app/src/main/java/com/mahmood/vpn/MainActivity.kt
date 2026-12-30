@@ -152,20 +152,14 @@ class MainActivity : Activity() {
         }
 
         scroll.setOnApplyWindowInsetsListener { view, insets ->
-            val topInset: Int
-            val bottomInset: Int
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            @Suppress("DEPRECATION")
+            val systemBarInsets = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
-                topInset = bars.top
-                bottomInset = bars.bottom
+                bars.top to bars.bottom
             } else {
-                @Suppress("DEPRECATION")
-                run {
-                    topInset = insets.systemWindowInsetTop
-                    bottomInset = insets.systemWindowInsetBottom
-                }
+                insets.systemWindowInsetTop to insets.systemWindowInsetBottom
             }
-            view.setPadding(0, topInset, 0, bottomInset)
+            view.setPadding(0, systemBarInsets.first, 0, systemBarInsets.second)
             insets
         }
 
