@@ -5,6 +5,8 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -29,15 +31,36 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
+import com.google.zxing.MultiFormatReader
+import com.google.zxing.NotFoundException
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.integration.android.IntentIntegrator
+import com.journeyapps.barcodescanner.CaptureActivity
 import com.wireguard.android.backend.GoBackend
 import com.wireguard.android.backend.Tunnel
 import com.wireguard.config.Config
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.FilterInputStream
 import java.io.IOException
+import java.util.EnumMap
 import java.util.concurrent.Executors
 
 private const val MAX_CONFIG_BYTES = 256 * 1024
+private const val MAX_QR_IMAGE_BYTES = 12 * 1024 * 1024
+private const val MAX_QR_IMAGE_PIXELS = 4_194_304L
+private const val MAX_QR_IMAGE_DIMENSION = 2048
 private const val NOTIFICATION_PERMISSION_REQUEST = 4104
+private const val CAMERA_PERMISSION_REQUEST = 4105
+private const val WELCOME_PREFERENCES = "mahmood_vpn_preferences"
+private const val WELCOME_SEEN_KEY = "welcome_screen_seen"
+
+private class ConfigTooLargeException : IOException()
+private class InvalidQrPayloadException : IOException()
 
 /**
  * Process-wide owner of GoBackend.
@@ -123,15 +146,117 @@ class MainActivity : Activity() {
         window.statusBarColor = backgroundColor
         window.navigationBarColor = backgroundColor
         window.decorView.systemUiVisibility = 0
-        buildScreen()
+        val welcomeSeen = getSharedPreferences(WELCOME_PREFERENCES, Context.MODE_PRIVATE)
+            .getBoolean(WELCOME_SEEN_KEY, false)
+        if (welcomeSeen) buildScreen() else buildWelcomeScreen()
     }
 
     override fun onResume() {
         super.onResume()
         VpnRuntime.stateListener = tunnelStateListener
-        applyTunnelState(if (VpnRuntime.isUp) Tunnel.State.UP else Tunnel.State.DOWN)
-        shieldView.resumeAnimation()
-        if (VpnRuntime.isUp) scheduleHandshakeCheck()
+        if (::tunnelState.isInitialized) {
+            applyTunnelState(if (VpnRuntime.isUp) Tunnel.State.UP else Tunnel.State.DOWN)
+        }
+        if (::shieldView.isInitialized) shieldView.resumeAnimation()
+        if (VpnRuntime.isUp && ::handshakeState.isInitialized) scheduleHandshakeCheck()
+    }
+
+    private fun buildWelcomeScreen() {
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            setBackgroundColor(backgroundColor)
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        scroll.setOnApplyWindowInsetsListener { view, insets ->
+            @Suppress("DEPRECATION")
+            val systemBarInsets = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
+                bars.top to bars.bottom
+            } else {
+                insets.systemWindowInsetTop to insets.systemWindowInsetBottom
+            }
+            view.setPadding(0, systemBarInsets.first, 0, systemBarInsets.second)
+            insets
+        }
+
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(28), dp(28), dp(28), dp(32))
+            minimumHeight = resources.displayMetrics.heightPixels
+        }
+
+        page.addView(makeText("AL-AARAG SYSTEMS", 10, cyan, true).apply {
+            gravity = Gravity.CENTER
+            letterSpacing = .22f
+        }, matchWrap())
+
+        shieldView = ShieldSignalView(this).apply {
+            contentDescription = "درع MAHMOOD VPN المتحرك"
+        }
+        page.addView(shieldView, LinearLayout.LayoutParams(dp(218), dp(205)).apply {
+            topMargin = dp(15)
+            bottomMargin = dp(8)
+        })
+
+        page.addView(makeText("أهلاً بك في تطبيقك، سيدي الرئيس", 24, silver, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, dp(12))
+        }, matchWrap())
+
+        page.addView(makeText(
+            "تحياتنا نحن من تطويرك، وبدونك نحن لا شيء.",
+            14, 0xFFB6C9DB.toInt(), false
+        ).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(22))
+        }, matchWrap())
+
+        page.addView(makeText("هل تريد البدء الآن؟", 16, cyan, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(19))
+        }, matchWrap())
+
+        val start = TextView(this).apply {
+            text = "بدء"
+            textSize = 16f
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            minimumHeight = dp(60)
+            isClickable = true
+            isFocusable = true
+            background = GradientDrawable(
+                GradientDrawable.Orientation.RIGHT_LEFT,
+                intArrayOf(0xFF55C9FF.toInt(), 0xFF168BD0.toInt(), 0xFF1266A7.toInt())
+            ).apply {
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), 0xFF8ADFFF.toInt())
+            }
+            elevation = dp(6).toFloat()
+            setOnClickListener {
+                getSharedPreferences(WELCOME_PREFERENCES, Context.MODE_PRIVATE)
+                    .edit().putBoolean(WELCOME_SEEN_KEY, true).apply()
+                buildScreen()
+            }
+        }
+        page.addView(start, matchWrap())
+
+        page.addView(makeText(
+            "قراءة QR وتحليل ملفات الإعداد تتم محلياً على جهازك.",
+            10, muted, false
+        ).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(19), 0, 0)
+        }, matchWrap())
+
+        scroll.addView(page)
+        setContentView(scroll)
+        page.alpha = 0f
+        page.translationY = dp(12).toFloat()
+        page.animate().alpha(1f).translationY(0f).setDuration(520L).start()
     }
 
     override fun onPause() {
@@ -199,6 +324,7 @@ class MainActivity : Activity() {
         page.addView(primaryAction, matchWrap())
 
         page.addView(buildConfigCard(), matchWrap().apply { topMargin = dp(11) })
+        page.addView(buildQrActions(), matchWrap().apply { topMargin = dp(9) })
 
         page.addView(
             makeText("مؤشرات النفق", 16, silver, true).apply {
@@ -211,7 +337,7 @@ class MainActivity : Activity() {
         page.addView(buildTrustNotice(), matchWrap().apply { topMargin = dp(18) })
 
         page.addView(
-            makeText("AL-AARAG SYSTEMS   •   MAHMOOD VPN   •   0.4.0", 9, 0xFF536B82.toInt(), true).apply {
+            makeText("AL-AARAG SYSTEMS   •   MAHMOOD VPN   •   0.5.0", 9, 0xFF536B82.toInt(), true).apply {
                 gravity = Gravity.CENTER
                 letterSpacing = .08f
                 setPadding(0, dp(24), 0, 0)
@@ -220,7 +346,56 @@ class MainActivity : Activity() {
         )
 
         setContentView(scroll)
-        refreshActions()
+        applyTunnelState(if (VpnRuntime.isUp) Tunnel.State.UP else Tunnel.State.DOWN)
+    }
+
+    private fun buildQrActions(): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        row.addView(
+            buildImportTile("مسح QR بالكاميرا", "قراءة مباشرة", "▦") { startQrScan() },
+            LinearLayout.LayoutParams(0, dp(78), 1f)
+        )
+        row.addView(View(this), LinearLayout.LayoutParams(dp(9), 1))
+        row.addView(
+            buildImportTile("اختيار صورة QR", "من المعرض", "▧") { chooseQrImage() },
+            LinearLayout.LayoutParams(0, dp(78), 1f)
+        )
+        return row
+    }
+
+    private fun buildImportTile(
+        title: String,
+        subtitle: String,
+        symbol: String,
+        action: () -> Unit
+    ): View {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            background = rounded(0xFF0D2035.toInt(), 17, 0xFF28506E.toInt())
+            setPadding(dp(11), dp(10), dp(11), dp(10))
+            isClickable = true
+            isFocusable = true
+            val typedValue = android.util.TypedValue()
+            theme.resolveAttribute(android.R.attr.selectableItemBackground, typedValue, true)
+            if (typedValue.resourceId != 0) foreground = getDrawable(typedValue.resourceId)
+            setOnClickListener { action() }
+
+            addView(makeText(symbol, 22, cyan, true), LinearLayout.LayoutParams(dp(30), dp(34)))
+            val labels = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(7), 0, 0, 0)
+                addView(makeText(title, 11, silver, true))
+                addView(makeText(subtitle, 9, muted, false).apply {
+                    setPadding(0, dp(3), 0, 0)
+                })
+            }
+            addView(labels, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
     }
 
     private fun buildHeader(): View {
@@ -519,9 +694,18 @@ class MainActivity : Activity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == NOTIFICATION_PERMISSION_REQUEST) {
-            // Notification denial does not silently block the VPN itself.
-            continueConnect()
+        when (requestCode) {
+            CAMERA_PERMISSION_REQUEST -> {
+                if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                    launchQrScanner()
+                } else {
+                    Toast.makeText(this, "يلزم السماح بالكاميرا لمسح رمز QR", Toast.LENGTH_LONG).show()
+                }
+            }
+            NOTIFICATION_PERMISSION_REQUEST -> {
+                // Notification denial does not silently block the VPN itself.
+                continueConnect()
+            }
         }
     }
 
@@ -692,6 +876,198 @@ class MainActivity : Activity() {
         startActivityForResult(intent, pickConfig)
     }
 
+    private fun startQrScan() {
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA_PERMISSION_REQUEST)
+            return
+        }
+        launchQrScanner()
+    }
+
+    private fun launchQrScanner() {
+        try {
+            IntentIntegrator(this).apply {
+                setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+                setPrompt("وجّه الكاميرا نحو رمز WireGuard QR")
+                setBeepEnabled(false)
+                setBarcodeImageEnabled(false)
+                setOrientationLocked(false)
+                setCaptureActivity(CaptureActivity::class.java)
+            }.initiateScan()
+        } catch (_: Exception) {
+            Toast.makeText(this, "تعذّر فتح قارئ QR على هذا الجهاز", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun chooseQrImage() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+        }
+        startActivityForResult(intent, pickQrImage)
+    }
+
+    private val pickQrImage = 4106
+
+    private fun parseAndApplyConfigFile(uri: Uri) {
+        configState.text = "جارٍ فحص ملف الإعداد محلياً…"
+        configState.setTextColor(muted)
+        executor.execute {
+            try {
+                val parsed = parseConfig(uri)
+                require(parsed.peers.isNotEmpty())
+                runOnUiThread { applyImportedConfig(parsed, "تم استيراد ملف WireGuard محلياً") }
+            } catch (error: Exception) {
+                val message = if (error.message?.contains("exceeds 256 KiB", ignoreCase = true) == true) {
+                    "حجم ملف الإعداد يتجاوز 256 كيلوبايت"
+                } else {
+                    "الملف لا يحتوي إعداد WireGuard صالحاً"
+                }
+                runOnUiThread { showImportFailure(message) }
+            }
+        }
+    }
+
+    private fun parseAndApplyQrText(qrText: String) {
+        configState.text = "جارٍ تحليل رمز QR محلياً…"
+        configState.setTextColor(muted)
+        executor.execute {
+            try {
+                val parsed = parseWireGuardQrText(qrText)
+                runOnUiThread { applyImportedConfig(parsed, "تم استيراد إعداد WireGuard من QR محلياً") }
+            } catch (error: Exception) {
+                runOnUiThread { showImportFailure(importErrorMessage(error, fromQr = true)) }
+            }
+        }
+    }
+
+    private fun parseAndApplyQrImage(uri: Uri) {
+        configState.text = "جارٍ قراءة صورة QR محلياً…"
+        configState.setTextColor(muted)
+        executor.execute {
+            try {
+                val qrText = decodeQrImage(uri)
+                val parsed = parseWireGuardQrText(qrText)
+                runOnUiThread { applyImportedConfig(parsed, "تم استيراد إعداد WireGuard من صورة QR محلياً") }
+            } catch (error: Exception) {
+                runOnUiThread { showImportFailure(importErrorMessage(error, fromQr = true)) }
+            }
+        }
+    }
+
+    private fun parseWireGuardQrText(rawText: String): Config {
+        val normalized = rawText.removePrefix("\uFEFF").trim()
+        val bytes = normalized.toByteArray(Charsets.UTF_8)
+        if (bytes.isEmpty()) throw InvalidQrPayloadException()
+        if (bytes.size > MAX_CONFIG_BYTES) throw ConfigTooLargeException()
+        val hasInterface = normalized.lineSequence().any {
+            it.trim().equals("[Interface]", ignoreCase = true)
+        }
+        if (!hasInterface) throw InvalidQrPayloadException()
+
+        val parsed = Config.parse(ByteArrayInputStream(bytes))
+        if (parsed.peers.isEmpty()) throw InvalidQrPayloadException()
+        return parsed
+    }
+
+    private fun decodeQrImage(uri: Uri): String {
+        val source = contentResolver.openInputStream(uri)
+            ?: throw IOException("Cannot read selected QR image")
+        val imageBytes = source.use { input ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                if (total > MAX_QR_IMAGE_BYTES) throw IOException("QR image exceeds size limit")
+                output.write(buffer, 0, count)
+            }
+            output.toByteArray()
+        }
+
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IOException("Unsupported QR image")
+
+        var sampleSize = 1
+        while (
+            (bounds.outWidth / sampleSize > MAX_QR_IMAGE_DIMENSION) ||
+            (bounds.outHeight / sampleSize > MAX_QR_IMAGE_DIMENSION) ||
+            ((bounds.outWidth.toLong() / sampleSize) * (bounds.outHeight.toLong() / sampleSize) > MAX_QR_IMAGE_PIXELS)
+        ) {
+            sampleSize *= 2
+        }
+
+        val options = BitmapFactory.Options().apply {
+            inJustDecodeBounds = false
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val bitmap = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, options)
+            ?: throw IOException("Unable to decode QR image")
+
+        return try {
+            val width = bitmap.width
+            val height = bitmap.height
+            val pixels = IntArray(width * height)
+            bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+            val luminance = RGBLuminanceSource(width, height, pixels)
+
+            val hints = EnumMap<DecodeHintType, Any>(DecodeHintType::class.java).apply {
+                put(DecodeHintType.POSSIBLE_FORMATS, listOf(BarcodeFormat.QR_CODE))
+                put(DecodeHintType.TRY_HARDER, true)
+            }
+            val reader = MultiFormatReader()
+            reader.setHints(hints)
+            try {
+                reader.decodeWithState(BinaryBitmap(HybridBinarizer(luminance))).text
+            } catch (_: NotFoundException) {
+                reader.reset()
+                reader.setHints(hints)
+                reader.decodeWithState(
+                    BinaryBitmap(HybridBinarizer(luminance.rotateCounterClockwise()))
+                ).text
+            } finally {
+                reader.reset()
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun applyImportedConfig(parsed: Config, status: String) {
+        pendingConfig = parsed
+        configState.text = status
+        configState.setTextColor(cyan)
+        handshakeState.text = "جاهز بعد الاتصال"
+        handshakeState.setTextColor(muted)
+        refreshActions()
+        Toast.makeText(this, "تم قبول إعداد WireGuard محلياً", Toast.LENGTH_LONG).show()
+    }
+
+    private fun showImportFailure(message: String) {
+        pendingConfig = null
+        configState.text = message
+        configState.setTextColor(danger)
+        refreshActions()
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    private fun importErrorMessage(error: Exception, fromQr: Boolean): String {
+        return when (error) {
+            is ConfigTooLargeException -> "محتوى QR يتجاوز حد 256 كيلوبايت"
+            is InvalidQrPayloadException -> "هذا الرمز لا يحتوي إعداد WireGuard صالحاً"
+            is NotFoundException -> "لم نعثر على رمز QR صالح في الصورة"
+            else -> if (fromQr) {
+                "تعذّر قراءة QR؛ استخدم صورة أو رمزاً أوضح يحتوي إعداد WireGuard"
+            } else {
+                "تعذّر تحليل ملف الإعداد؛ تحقق من صيغته"
+            }
+        }
+    }
+
     private fun parseConfig(uri: Uri): Config {
         val source = contentResolver.openInputStream(uri)
             ?: throw IOException("Cannot read selected configuration")
@@ -730,6 +1106,17 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
 
+        val scanResult = IntentIntegrator.parseActivityResult(requestCode, resultCode, data)
+        if (scanResult != null) {
+            val contents = scanResult.contents
+            if (contents.isNullOrBlank()) {
+                Toast.makeText(this, "تم إلغاء مسح QR", Toast.LENGTH_SHORT).show()
+            } else {
+                parseAndApplyQrText(contents)
+            }
+            return
+        }
+
         if (requestCode == vpnConsent) {
             if (resultCode == RESULT_OK) {
                 startTunnel()
@@ -739,25 +1126,11 @@ class MainActivity : Activity() {
             return
         }
 
-        if (requestCode != pickConfig || resultCode != RESULT_OK) return
+        if (resultCode != RESULT_OK) return
         val uri = data?.data ?: return
-
-        try {
-            val parsed = parseConfig(uri)
-            require(parsed.peers.isNotEmpty()) { "Missing WireGuard peer" }
-            pendingConfig = parsed
-            configState.text = "تم تحليل ملف WireGuard محلياً"
-            configState.setTextColor(cyan)
-            handshakeState.text = "جاهز بعد الاتصال"
-            handshakeState.setTextColor(muted)
-            refreshActions()
-            Toast.makeText(this, "تم استيراد الإعداد محلياً", Toast.LENGTH_LONG).show()
-        } catch (_: Exception) {
-            pendingConfig = null
-            configState.text = "ملف غير صالح أو يتجاوز 256 كيلوبايت"
-            configState.setTextColor(danger)
-            refreshActions()
-            Toast.makeText(this, "لم يتم قبول ملف الإعداد", Toast.LENGTH_SHORT).show()
+        when (requestCode) {
+            pickConfig -> parseAndApplyConfigFile(uri)
+            pickQrImage -> parseAndApplyQrImage(uri)
         }
     }
 
@@ -767,6 +1140,7 @@ class MainActivity : Activity() {
             VpnRuntime.stateListener = null
         }
         // The VPN belongs to GoBackend's VpnService, not to this Activity.
+        pendingConfig = null
         executor.shutdown()
         super.onDestroy()
     }
