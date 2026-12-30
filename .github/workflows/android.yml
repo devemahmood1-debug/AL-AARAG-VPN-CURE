@@ -112,6 +112,7 @@ jobs:
           test -s app/src/main/res/drawable/ic_nav_activity.xml
           test -s app/src/main/res/drawable/ic_nav_security.xml
           grep -Fq 'createConfirmDeviceCredentialIntent' app/src/main/java/com/mahmood/vpn/MainActivity.kt
+          grep -Fq 'APP_LOCK_BACKGROUND_TIMEOUT_MS = 30_000L' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'Settings.ACTION_VPN_SETTINGS' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'registerDefaultNetworkCallback' app/src/main/java/com/mahmood/vpn/MainActivity.kt
           grep -Fq 'https://api.ipify.org' app/src/main/java/com/mahmood/vpn/MainActivity.kt
