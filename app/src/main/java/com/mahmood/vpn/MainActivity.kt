@@ -198,6 +198,7 @@ class MainActivity : Activity() {
     private var pendingCountryQrLocation: ProtonLocation? = null
     private var isStarting = false
     private var isDisconnecting = false
+    private var isProfileEditInProgress = false
     private var isUp = false
 
     private val pickConfig = 4102
@@ -1744,6 +1745,11 @@ class MainActivity : Activity() {
         if (!::primaryAction.isInitialized || !::primaryActionTitle.isInitialized) return
 
         when {
+            isProfileEditInProgress -> {
+                primaryActionTitle.text = "جارٍ حفظ إعدادات الاتصال…"
+                primaryAction.alpha = .72f
+                primaryAction.isEnabled = false
+            }
             isStarting -> {
                 primaryActionTitle.text = "جارٍ تشغيل WireGuard…"
                 primaryAction.alpha = .72f
@@ -1773,6 +1779,10 @@ class MainActivity : Activity() {
     }
 
     private fun requestConnect() {
+        if (isProfileEditInProgress) {
+            Toast.makeText(this, "انتظر انتهاء حفظ إعدادات الاتصال.", Toast.LENGTH_LONG).show()
+            return
+        }
         if (isStarting || isDisconnecting || isUp) return
         if (pendingConfig == null) {
             Toast.makeText(this, "أضف ملف WireGuard أولاً", Toast.LENGTH_SHORT).show()
@@ -1823,6 +1833,10 @@ class MainActivity : Activity() {
     }
 
     private fun startTunnel() {
+        if (isProfileEditInProgress) {
+            Toast.makeText(this, "انتظر انتهاء حفظ إعدادات الاتصال.", Toast.LENGTH_LONG).show()
+            return
+        }
         val parsed = pendingConfig
         if (parsed == null) {
             Toast.makeText(this, "أضف ملف WireGuard أولاً", Toast.LENGTH_SHORT).show()
@@ -1994,6 +2008,10 @@ class MainActivity : Activity() {
     }
 
     private fun allowProfileImport(): Boolean {
+        if (isProfileEditInProgress) {
+            Toast.makeText(this, "انتظر انتهاء حفظ إعداد الملف الحالي.", Toast.LENGTH_LONG).show()
+            return false
+        }
         if (isUp || isStarting || isDisconnecting || VpnRuntime.isUp) {
             Toast.makeText(
                 this,
@@ -2787,7 +2805,7 @@ class MainActivity : Activity() {
                     caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
                 handler.postDelayed({
                     if (isAutoReconnectEnabled() && !VpnRuntime.isUp && !isStarting &&
-                        !isDisconnecting && pendingConfig != null) startTunnel()
+                        !isDisconnecting && !isProfileEditInProgress && pendingConfig != null) startTunnel()
                 }, 1400L)
             }
         }
@@ -2977,7 +2995,9 @@ class MainActivity : Activity() {
         mtu: Int? = null,
         updateMtu: Boolean = false
     ) {
-        if (!allowProfileImport()) return
+        if (!allowProfileImport() || isProfileEditInProgress) return
+        isProfileEditInProgress = true
+        refreshActions()
         executor.execute {
             try {
                 val profile = activeStoredProfile() ?: throw IOException("No saved profile")
@@ -2993,6 +3013,7 @@ class MainActivity : Activity() {
                 val saved = ProfileVault.save(this, profile.name, updated, profile.id)
                 check(ProfileVault.list(this).any { it.id == saved.id && it.configText == updated })
                 runOnUiThread {
+                    isProfileEditInProgress = false
                     activeProfileId = saved.id
                     pendingConfig = parsed
                     updateVpnRuntimeProfileIdentity()
@@ -3007,6 +3028,8 @@ class MainActivity : Activity() {
                 }
             } catch (_: Exception) {
                 runOnUiThread {
+                    isProfileEditInProgress = false
+                    refreshActions()
                     Toast.makeText(this, "فشل تعديل الملف؛ لم يتم اعتماد إعداد غير صالح.", Toast.LENGTH_LONG).show()
                 }
             }
