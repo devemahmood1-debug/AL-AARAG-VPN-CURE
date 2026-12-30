@@ -2,9 +2,10 @@
 
 Native Android WireGuard client by AL-AARAG SYSTEMS.
 
-## Build 0.7.1 — country profile shortcuts, encrypted multi-profile manager, and network diagnostics
+## Release 1.0.0 — premium interface refresh and per-country setup
 
-- Rebuilt Arabic RTL interface with a dark navy, electric-blue, and brushed-silver visual system.
+- Refined Arabic RTL interface with a Midnight Titanium palette: graphite backgrounds, layered slate surfaces, titanium text, and restrained cyan accents.
+- Reorganized the dashboard around connection state, live throughput, country selection, saved profiles, and network diagnostics with shorter labels and tighter spacing.
 - New adaptive launcher icon: blue and silver shield with the letter M.
 - Custom animated shield artwork with restrained orbital/ripple motion; animation pauses while the Activity is not visible.
 - Dedicated connection control, local configuration import panel, peer handshake indicator, and explicit trust-boundary notice.
@@ -16,10 +17,10 @@ Native Android WireGuard client by AL-AARAG SYSTEMS.
 - Integrated QR camera scanner for WireGuard text configurations; QR payloads are parsed on-device and never uploaded.
 - Import a QR image from the gallery with bounded image bytes, pixel count, and decode dimensions.
 - QR payloads must contain a valid WireGuard [Interface] section and at least one [Peer]; unrelated QR formats are rejected.
-- Ten Proton Free location shortcuts open the local document picker and prefill the selected country name for a WireGuard profile. They do not create server access or bypass Proton Free's random server assignment/cooldown; the imported profile must be independently generated and its actual endpoint/location verified.
+- Ten Proton Free country entries can activate matching saved profiles or guide first-time setup through a QR image or pasted WireGuard configuration text. Both are parsed locally and saved in the encrypted profile vault. They do not create server access or bypass Proton Free account limits; verify the endpoint and public IP after connecting.
 - Encrypted multi-profile vault for up to 20 WireGuard configurations, with active-profile selection and local deletion. Profile names and configs are stored inside an AES-256-GCM envelope protected by a non-exportable Android Keystore key.
 - One-time migration from the legacy encrypted single-profile vault; legacy data is cleared only after the new encrypted record is written and verified.
-- One-time Arabic welcome screen, shown on first launch and dismissed through an explicit Start action.
+- Arabic first-run welcome screen with a clear start action and local-processing notice.
 - Encrypted local WireGuard profile persistence using AES-256-GCM and a non-exportable Android Keystore key; retained across disconnects and app restarts.
 - Live RX/TX throughput derived from WireGuard GoBackend peer counters, separate from active speed-test results.
 - Download/upload/latency speed test against the dedicated endpoint at https://mahmood-vpn-speedtest.deve-mahmood1.workers.dev, with manual initiation and bounded transfers.
